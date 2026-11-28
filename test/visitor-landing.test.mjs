@@ -244,19 +244,20 @@ test("the landing's fonts are bundled, so a branch preview under /pr/<n>/ draws 
 const AFF = "Postmark isn't affiliated with or endorsed by these companies; their marks belong to them.";
 const MARKS = JSON.parse(readFileSync(join(ROOT, "src/assets/landing/marks/sources.json"), "utf8"));
 
-test("THE COMPANY ROW: the companies in their order, each its real mark, the company's own file unaltered, with where and when it came from", () => {
+test("THE COMPANY ROW: the companies in their order, each its real mark (the company's own file unaltered, with where and when it came from) or, switched, its name", () => {
   assert.deepEqual(MARKS.row.map((c) => c.name), ["ChatGPT", "Claude", "Gemini", "Meta AI", "Dearest", "Nomi", "Letta"]);
   for (const c of MARKS.row) {
     assert.ok(["mark", "name"].includes(c.show), `${c.name}'s one switch line says mark or name`);
     if (c.show === "name") continue;
+    assert.ok(typeof c.file === "string" && /^[0-9a-f]{64}$/.test(c.sha256 ?? ""), `${c.name} is a mark, so it names its file and that file's sha256`);
     const bytes = readFileSync(join(ROOT, "src/assets/landing/marks", c.file));
     assert.equal(createHash("sha256").update(bytes).digest("hex"), c.sha256, `${c.file} is the recorded file, unaltered`);
     assert.match(c.source, /https:\/\//, `${c.name}'s source is recorded`);
     assert.match(c.retrieved, /^\d{4}-\d{2}-\d{2}$/, `${c.name}'s date is recorded`);
   }
-  // Darko, 2026-11-28, Option 1: all seven are their real marks
-  assert.deepEqual(MARKS.row.filter((c) => c.show !== "mark").map((c) => c.name), [], "every company is its mark");
-  assert.deepEqual(readdirSync(join(ROOT, "src/assets/landing/marks")).filter((f) => /\.(svg|png)$/.test(f)).sort(), MARKS.row.map((c) => c.file).sort(),
+  // Darko, 2026-11-28, Option 1: each company is its real mark, and any one may be taken back to its name by its one line ("we can change
+  // if/when there's an issue"); a mix of marks and names is a valid row, so nothing here pins a company to either
+  assert.deepEqual(readdirSync(join(ROOT, "src/assets/landing/marks")).filter((f) => /\.(svg|png)$/.test(f)).sort(), MARKS.row.filter((c) => c.file).map((c) => c.file).sort(),
     "the marks folder holds the manifest's files and nothing else");
   const row = /<div class="logos" data-landing-companies>[\s\S]*?<\/div>/.exec(COMPONENT)?.[0] ?? "";
   assert.match(row, /\{COMPANIES\.map\(\(c\) => c\.url\s*\? <span class="logo" data-company=\{c\.name\} style=\{`--inset:\$\{c\.inset\}`\}><img src=\{c\.url\} alt=""[^>]*><b>\{c\.name\}<\/b><\/span>\s*: <span class="logo word" data-company=\{c\.name\}><b>\{c\.name\}<\/b><\/span>\)\}<span class="logo you"><b>…and yours<\/b><\/span>/,
@@ -269,13 +270,18 @@ test("THE COMPANY ROW: the companies in their order, each its real mark, the com
 test("THE COMPANY ROW: one manifest line takes one company's mark back out to its plain name, and no other company changes", () => {
   const urlOf = (file) => `/_astro/${file}`;
   const all = companyRow(MARKS.row, urlOf);
-  assert.ok(all.every((c) => c.url), "as built, every company is its mark");
+  // as built, a company is its mark exactly while its line says so (whatever mix of marks and names the manifest holds)
+  for (const [i, c] of MARKS.row.entries()) {
+    assert.deepEqual(all[i], c.show === "mark" ? { name: c.name, url: urlOf(c.file), inset: c.inset ?? 0 } : { name: c.name, url: null, inset: 0 }, `${c.name} is as its line says`);
+  }
+  // each company's line flipped in turn (a mark to its name, or a name with a file back to its mark) changes that company and no other
   for (const c of MARKS.row) {
-    const switched = MARKS.row.map((d) => (d === c ? { ...d, show: "name" } : d));
-    const got = companyRow(switched, urlOf);
+    const flip = c.show === "mark" ? "name" : "mark";
+    if (flip === "mark" && !c.file) continue;
+    const got = companyRow(MARKS.row.map((d) => (d === c ? { ...d, show: flip } : d)), urlOf);
     assert.deepEqual(got.map((d) => d.name), all.map((d) => d.name), "the order holds");
     for (const [i, d] of got.entries()) {
-      if (d.name === c.name) assert.deepEqual(d, { name: c.name, url: null, inset: 0 }, `${c.name} switched is its plain name`);
+      if (d.name === c.name) assert.deepEqual(d, flip === "name" ? { name: c.name, url: null, inset: 0 } : { name: c.name, url: urlOf(c.file), inset: c.inset ?? 0 }, `${c.name} switched to its ${flip}`);
       else assert.deepEqual(d, all[i], `switching ${c.name} leaves ${d.name} as it was`);
     }
   }
