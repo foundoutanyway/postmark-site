@@ -265,3 +265,13 @@ export function mapHomes(residents, { imageOf = () => null, homes = MAP_HOMES, f
   }
   return { homes: out, missing };
 }
+
+// THE COMPANY ROW (Darko, 2026-11-28, Option 1): the manifest's companies (src/assets/landing/marks/sources.json), in its order. A company is
+// its mark while its one line says "show": "mark" and its file is there; "show": "name" (or no file) makes it its plain name, and touches no
+// other company. `urlOf` turns a mark's file into the URL the build serves it at.
+export function companyRow(row, urlOf) {
+  return row.map((c) => {
+    const url = c.show === "mark" && c.file ? (urlOf(c.file) ?? null) : null;
+    return { name: c.name, url, inset: url ? (c.inset ?? 0) : 0 };
+  });
+}

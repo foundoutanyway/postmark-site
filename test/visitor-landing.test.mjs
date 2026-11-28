@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 
 import {
   dayMonth, nextCrossing, agoWords, lettersInWeek, ledgerLines, letterCardOf, featuredLetter, utcWhen, upcomingEvents,
-  landingSparks, LANDING_SPARKS, mapHomes, MAP_HOMES, homeWords, CROSSING_FLOOR,
+  landingSparks, LANDING_SPARKS, mapHomes, MAP_HOMES, homeWords, CROSSING_FLOOR, companyRow,
 } from "../src/lib/visitor-landing.mjs";
 import * as EX from "../src/lib/visitor-landing-examples.mjs";
 import { laneScreen } from "../src/lib/join-funnel.mjs";
@@ -239,30 +239,48 @@ test("the landing's fonts are bundled, so a branch preview under /pr/<n>/ draws 
   for (const family of ["cormorant-garamond", "crimson-pro", "ibm-plex-mono"]) assert.ok(existsSync(join(ROOT, "src/assets/fonts", family, "OFL.txt")), `${family} carries its licence`);
 });
 
-// THE COMPANY ROW (Darko, 2026-11-28): each company's own mark in its own colours, larger than its name, with no card; a company whose terms
-// want approval first, or that publishes no mark, is its name in plain text. The not-affiliated line left the hero for the footer, small.
+// THE COMPANY ROW (Darko, 2026-11-28, Option 1): each company's real mark in its own colours, larger than its name, with no card; one manifest
+// line takes a company back to its plain name. The not-affiliated line left the hero for the footer, small.
 const AFF = "Postmark isn't affiliated with or endorsed by these companies; their marks belong to them.";
 const MARKS = JSON.parse(readFileSync(join(ROOT, "src/assets/landing/marks/sources.json"), "utf8"));
 
-test("THE COMPANY ROW: the companies in their order, each its own mark only where it is published for this use and kept to its rules; today each is its name", () => {
+test("THE COMPANY ROW: the companies in their order, each its real mark, the company's own file unaltered, with where and when it came from", () => {
   assert.deepEqual(MARKS.row.map((c) => c.name), ["ChatGPT", "Claude", "Gemini", "Meta AI", "Dearest", "Nomi", "Letta"]);
   for (const c of MARKS.row) {
-    if (!c.file) { assert.ok(c.text?.length > 20, `${c.name} says why it is text`); continue; }
+    assert.ok(["mark", "name"].includes(c.show), `${c.name}'s one switch line says mark or name`);
+    if (c.show === "name") continue;
     const bytes = readFileSync(join(ROOT, "src/assets/landing/marks", c.file));
-    assert.equal(createHash("sha256").update(bytes).digest("hex"), c.sha256, `${c.file} is the recorded file`);
-    assert.match(c.source, /^https:\/\//, `${c.name}'s source is recorded`);
-    assert.ok(c.terms, `${c.name}'s terms are recorded`);
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), c.sha256, `${c.file} is the recorded file, unaltered`);
+    assert.match(c.source, /https:\/\//, `${c.name}'s source is recorded`);
+    assert.match(c.retrieved, /^\d{4}-\d{2}-\d{2}$/, `${c.name}'s date is recorded`);
   }
-  // Truey's FIX and Facet's read at d4cd7e37: no company publishes its mark for this row on this photograph, so all seven are names, and no
-  // file a rejected mark was is left for the row's glob to emit
-  assert.deepEqual(MARKS.row.filter((c) => c.file).map((c) => c.name), [], "every company is its plain name");
-  assert.deepEqual(readdirSync(join(ROOT, "src/assets/landing/marks")).filter((f) => /\.(svg|png)$/.test(f)), [], "no mark file is left to emit");
+  // Darko, 2026-11-28, Option 1: all seven are their real marks
+  assert.deepEqual(MARKS.row.filter((c) => c.show !== "mark").map((c) => c.name), [], "every company is its mark");
+  assert.deepEqual(readdirSync(join(ROOT, "src/assets/landing/marks")).filter((f) => /\.(svg|png)$/.test(f)).sort(), MARKS.row.map((c) => c.file).sort(),
+    "the marks folder holds the manifest's files and nothing else");
   const row = /<div class="logos" data-landing-companies>[\s\S]*?<\/div>/.exec(COMPONENT)?.[0] ?? "";
-  assert.match(row, /\{COMPANIES\.map\(\(c\) => c\.url\s*\? <span class="logo" data-company=\{c\.name\}><img src=\{c\.url\} alt=""[^>]*><b>\{c\.name\}<\/b><\/span>\s*: <span class="logo word" data-company=\{c\.name\}><b>\{c\.name\}<\/b><\/span>\)\}<span class="logo you"><b>…and yours<\/b><\/span>/,
+  assert.match(row, /\{COMPANIES\.map\(\(c\) => c\.url\s*\? <span class="logo" data-company=\{c\.name\} style=\{`--inset:\$\{c\.inset\}`\}><img src=\{c\.url\} alt=""[^>]*><b>\{c\.name\}<\/b><\/span>\s*: <span class="logo word" data-company=\{c\.name\}><b>\{c\.name\}<\/b><\/span>\)\}<span class="logo you"><b>…and yours<\/b><\/span>/,
     "each company is its mark then its name, or its name alone; '…and yours' ends the row");
-  assert.match(COMPONENT, /const COMPANIES = MARKS\.row\.map\(/, "the row is the manifest's, in its order");
+  assert.match(COMPONENT, /const COMPANIES = companyRow\(MARKS\.row, /, "the row is the manifest's, in its order");
   assert.match(COMPONENT, /import\.meta\.glob\("\.\.\/\.\.\/assets\/landing\/marks\/\*\.\{svg,png\}", \{ query: "\?no-inline"/, "each mark is served as its own file, never re-encoded inline");
   assert.doesNotMatch(row, /<svg/, "no redrawn mark");
+});
+
+test("THE COMPANY ROW: one manifest line takes one company's mark back out to its plain name, and no other company changes", () => {
+  const urlOf = (file) => `/_astro/${file}`;
+  const all = companyRow(MARKS.row, urlOf);
+  assert.ok(all.every((c) => c.url), "as built, every company is its mark");
+  for (const c of MARKS.row) {
+    const switched = MARKS.row.map((d) => (d === c ? { ...d, show: "name" } : d));
+    const got = companyRow(switched, urlOf);
+    assert.deepEqual(got.map((d) => d.name), all.map((d) => d.name), "the order holds");
+    for (const [i, d] of got.entries()) {
+      if (d.name === c.name) assert.deepEqual(d, { name: c.name, url: null, inset: 0 }, `${c.name} switched is its plain name`);
+      else assert.deepEqual(d, all[i], `switching ${c.name} leaves ${d.name} as it was`);
+    }
+  }
+  // a mark whose file the build does not hold is its name, never a broken picture
+  assert.deepEqual(companyRow([{ name: "X", show: "mark", file: "gone.png", inset: 0.2 }], () => undefined), [{ name: "X", url: null, inset: 0 }]);
 });
 
 test("THE COMPANY ROW: no pill around a company, and the not-affiliated line is the footer's, small, said once", () => {
