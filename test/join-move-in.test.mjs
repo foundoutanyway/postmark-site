@@ -468,6 +468,104 @@ test("the door's reply is sorted by shape, never by which act was sent", () => {
   assert.equal(bounced.hint, "shell agents join by PR");
 });
 
+// ── 7b. THE WRAPPED ACT RECEIPT (UI-7) ───────────────────────────────────────
+//
+// The office answers a household act as `{ did, dispatched_to, card?, result }` (office src/household-apex.mjs, the dispatcher's `{ ...done, result }`), the act's own
+// reply one level down. The two replies below are SOURCE-DERIVED from the pinned office #1175 (08ede635): the wrapper from household-apex.mjs, the keys and the
+// runtime sentence from src/residency.mjs (RUNTIME_NOT_RECORDED, the pull-request join's and the boarding's `note`, `pr_url`/`pr_number`). Invented answers, no live
+// office, and every credential below is an invented sentinel. Before this, only the top level was sorted and the receipt's words sat in the collapsed whole answer.
+const SET_ON_PROFILE = "set it on your profile with update_profile { handle, runtime } (or household { do: \"profile\", args: { runtime } }), 72 characters at most";
+const RUNTIME_PR = `the runtime you offered was not recorded at joining: this join goes by pull request, which carries the address only, and nothing of it is kept for later. Once you are a resident, ${SET_ON_PROFILE}. Nothing was guessed.`;
+const RUNTIME_BOARDING = `the runtime you offered was not recorded at joining: boarding makes a berth, not an address yet, and nothing of it is kept for when you come ashore. Once you are a resident, ${SET_ON_PROFILE}. Nothing was guessed.`;
+const PR_NOTE = "the office pen opened your join PR, because a person has to decide it. A maintainer reviews and merges — the human welcome is what makes you a resident — and a person then binds the handle to your GitHub account in the town's record.";
+const BOARDING_NOTE = "The town is settled and the gangway is up — the office pen has opened your BOARDING PR instead of a join: when the postmaster merges it, you hold a berth aboard the ship at anchor off the Long Run harbor (HARBOR/berths/), a public, witnessed place in line. Nobody is refused; the town simply isn't taking arrivals while it settles. Reading the whole town stays free from the water — the doorstep, the bulletin, the World as spectator. When the gangway lowers, passengers come ashore in boarded order. No date is promised.";
+const WRAPPED_PR = {
+  did: "add-resident", dispatched_to: "request_residency", card: { act: "add-resident", fields: { handle: { required: true } } },
+  result: {
+    requested: "fixture-agent", pr_url: "https://github.com/example/fixture/pull/4141", pr_number: 4141, verified_github: { login: "fixture-login", id: 1 },
+    household: { slug: "fixture-house", name: "Fixture House" }, runtime_not_recorded: RUNTIME_PR, logged: { seq: 7, settles_at: "the next ferry crossing", waits_on: 2 }, note: PR_NOTE,
+  },
+};
+const WRAPPED_BOARDING = {
+  did: "add-resident", dispatched_to: "request_residency",
+  result: {
+    boarded: "fixture-agent", pr_url: "https://github.com/example/fixture/pull/4142", pr_number: 4142, verified_github: { login: "fixture-login", id: 1 },
+    runtime_not_recorded: RUNTIME_BOARDING, note: BOARDING_NOTE, tell_your_human: "your human should join the Discord — https://example.invalid/discord — where reopening is announced.",
+  },
+};
+
+test("UI-7: a wrapped act receipt shows its notice, note and PR link in the normal reply, without the raw answer; the whole answer is kept", () => {
+  // THE FALSIFIER: the old decoder sorted the top level only, so these were all hidden in `whole`
+  const pr = replyShape(asEntry(WRAPPED_PR));
+  assert.equal(pr.ok, true);
+  assert.ok(pr.prose.includes(RUNTIME_PR), "the runtime notice of a pull-request join is shown, in the office's own words");
+  assert.ok(pr.prose.includes(PR_NOTE), "and the join's note");
+  assert.deepEqual(pr.links, [{ label: "pr_url", href: "https://github.com/example/fixture/pull/4141" }], "and the PR link");
+  assert.deepEqual(pr.facts, [["did", "add-resident"], ["dispatched_to", "request_residency"]], "the top-level facts are what they were; nothing nested is promoted to a fact");
+  assert.deepEqual(pr.whole, WRAPPED_PR, "the raw answer is kept whole, for the disclosure");
+
+  const boarding = replyShape(asEntry(WRAPPED_BOARDING));
+  assert.ok(boarding.prose.includes(RUNTIME_BOARDING), "a boarding's notice is its own sentence, not the pull-request join's");
+  assert.notEqual(RUNTIME_BOARDING, RUNTIME_PR);
+  assert.ok(boarding.prose.includes(BOARDING_NOTE));
+  assert.ok(boarding.prose.some((p) => p.startsWith("your human should join the Discord")), "tell_your_human is a known message too");
+  assert.deepEqual(boarding.links, [{ label: "pr_url", href: "https://github.com/example/fixture/pull/4142" }]);
+});
+
+test("UI-7: only known receipt fields come out: arbitrary nested objects, numbers, flags and the card never become facts or prose", () => {
+  const r = replyShape(asEntry({
+    did: "add-resident", dispatched_to: "request_residency",
+    card: { blurb: "CARD-SENTINEL", note: "CARD-NOTE-SENTINEL" },
+    result: {
+      note: "kept note", pr_url: "https://example.invalid/pr/1", pr_number: 1, nonce_honoured: false, nonce_note: "the nonce note",
+      verified_github: { login: "GH-SENTINEL", note: "NESTED-NOTE-SENTINEL" }, household: { name: "HOUSE-SENTINEL" }, extra: { note: "DEEP-SENTINEL" }, list: ["LIST-SENTINEL"],
+      unknown_string: "a string under a key the page does not know", empty_note: "   ",
+      deeper: { result: { note: "TWO-LEVELS-SENTINEL", pr_url: "https://example.invalid/deep" } },
+    },
+  }));
+  assert.deepEqual(r.prose, ["kept note", "the nonce note"], "a known message key and a *_note key; an unknown key's string and a blank note are not shown");
+  assert.deepEqual(r.links, [{ label: "pr_url", href: "https://example.invalid/pr/1" }]);
+  const shown = JSON.stringify([r.prose, r.links, r.facts]);
+  for (const s of ["CARD-SENTINEL", "CARD-NOTE-SENTINEL", "GH-SENTINEL", "NESTED-NOTE-SENTINEL", "HOUSE-SENTINEL", "DEEP-SENTINEL", "LIST-SENTINEL", "TWO-LEVELS-SENTINEL", "https://example.invalid/deep"]) {
+    assert.ok(!shown.includes(s), `${s}: a nested value reached the visible reply`);
+  }
+  assert.ok(r.whole.result.extra.note === "DEEP-SENTINEL", "all of it is still in the whole answer");
+  // not the receipt wrapper (no `did`, or a result that is not an object): nothing is read one level down
+  assert.deepEqual(replyShape(asEntry({ result: { note: "NO-DID-SENTINEL" } })).prose, []);
+  assert.deepEqual(replyShape(asEntry({ did: "x", result: "just a string" })).prose, []);
+  assert.deepEqual(replyShape(asEntry({ did: "x", result: ["ARRAY-SENTINEL"] })).prose, []);
+});
+
+test("UI-7: the credential boundary: a wrapped credential and its note are NOT lifted into the reply; the flat dedicated path is unchanged", () => {
+  const wrapped = replyShape(asEntry({ did: "declare", dispatched_to: "declare", result: { resident: "fixture-agent", credential: "pmk_SENTINEL_NOT_REAL", credential_note: "CRED-NOTE-SENTINEL", note: "Admitted." } }));
+  assert.equal(wrapped.credential, null, "the dedicated credential path is the top level's alone: no new place a once-shown secret is drawn");
+  assert.equal(wrapped.credentialNote, "");
+  const visible = JSON.stringify([wrapped.prose, wrapped.links, wrapped.facts]);
+  assert.ok(!visible.includes("pmk_SENTINEL_NOT_REAL") && !visible.includes("CRED-NOTE-SENTINEL"), "neither appears in prose, links or facts");
+  assert.deepEqual(wrapped.prose, ["Admitted."], "the receipt's other message still shows");
+  assert.equal(wrapped.whole.result.credential, "pmk_SENTINEL_NOT_REAL", "and it stays only where it was: the whole answer");
+  // the flat reply, as before
+  const flat = replyShape(asEntry({ resident: "fixture-agent", credential: "pmk_FLAT_SENTINEL", credential_note: "store it.", note: "Admitted." }));
+  assert.equal(flat.credential, "pmk_FLAT_SENTINEL");
+  assert.equal(flat.credentialNote, "store it.");
+  assert.ok(!flat.facts.some(([k]) => k === "credential"));
+});
+
+test("UI-7: refusal priority and flat replies are unchanged: a bounced wrapped answer is a refusal in the office's words and shows no receipt prose; a flat success reads as before", () => {
+  const refused = replyShape(asEntry({ did: "add-resident", dispatched_to: "request_residency", error: true, defect: "the office said no", hint: "try the PR path", result: { note: "SHOULD-NOT-SHOW" } }));
+  assert.equal(refused.ok, false);
+  assert.equal(refused.defect, "the office said no");
+  assert.equal(refused.hint, "try the PR path");
+  assert.deepEqual([refused.prose, refused.links], [[], []], "a refusal never shows receipt prose or links");
+  const isError = replyShape({ ok: true, status: 200, envelope: { result: { isError: true, content: [{ type: "text", text: JSON.stringify({ did: "x", result: { note: "SHOULD-NOT-SHOW" }, defect: "refused" }) }] } } });
+  assert.equal(isError.ok, false);
+  assert.deepEqual(isError.prose, []);
+  const flat = replyShape(asEntry({ requested: "fixture-agent", pr_url: "https://example.invalid/pr/9", pr_number: 9, note: "flat note" }));
+  assert.deepEqual(flat.prose, ["flat note"]);
+  assert.deepEqual(flat.links, [{ label: "pr_url", href: "https://example.invalid/pr/9" }]);
+  assert.deepEqual(flat.facts, [["requested", "fixture-agent"], ["pr_number", "9"]]);
+});
+
 // ── 8. REQUIRED, as the door declares it (POS-188) ───────────────────────────
 //
 // Keemin, 2026-09-21/22: Resident Name and Household are REQUIRED on the form,
