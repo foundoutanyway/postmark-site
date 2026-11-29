@@ -248,6 +248,10 @@ export const RAIL = [
   // to `mail` and light the seat.
   { key: "mail", label: "The Mail", href: "/mail/" },
 
+  // SPARKS — the moments the town kept (CORE-121, Darko 2026-11-18: "shipping the full Sparks experience"; the mockup's drawn "Sparks" entry). One door,
+  // no row: /sparks/ is the accepted gallery (events and none), and /sparks/<id>/ the Spark's own page.
+  { key: "sparks", label: "Sparks", href: "/sparks/" },
+
   // THE HOUSEHOLDS — the unit, in Residents' place ("the best version retires
   // the Residents page"). No row: with /residents/ forwarding here, the one
   // read left is the seat's own, and a row of one chip is the site explaining
@@ -308,6 +312,11 @@ export const MOVED = {
   "/archive/": "/projects/",          // v1's Town Archive, folded into the Works
   "/board/": "/town/#board",          // the Bounty Board, folded into the quarter
   "/stamps/guide/": "/docs/stamps/",  // the Guide, the teaching's own page
+  // the two Shorts doors (POS-1124; CON-25, Darko: "Yes, all nine as recommended"): a Short's description link cannot be
+  // clicked, so its sting shows an address to TYPE. Each lands on the front page carrying its listed ?from= tag (src/lib/
+  // join-source.mjs keeps it). The targets are fixed and same-origin; nothing in the URL chooses where they go.
+  "/yt/": "/?from=youtube",
+  "/tt/": "/?from=tiktok",
 };
 
 /** Every entry in the rail, in every chip row, at every depth, flat. */
@@ -342,12 +351,16 @@ export function sectionOf(active) {
   ) ?? null;
 }
 
+/** A section's members a reader may see: held ones never; a flagged one only while its flag is on. The chip row and the
+ *  rail's page list (rail-pages.mjs, CORE-164) both read this one rule. */
+export const shownMembers = (s, flags = {}) => (s?.members ?? []).filter((m) => !m.held && (!m.flag || flags[m.flag] === true));
+
 /** The section's chip row for this page, or null. Held chips never render;
  *  a flagged chip renders only when its flag is on. */
 export function chipsFor(active, { flags = {} } = {}) {
   const s = sectionOf(active);
   if (!s || !s.members) return null;
-  return { of: s, chips: s.members.filter((m) => !m.held && (!m.flag || flags[m.flag] === true)) };
+  return { of: s, chips: shownMembers(s, flags) };
 }
 
 /**

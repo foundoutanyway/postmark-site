@@ -392,14 +392,23 @@ test("THE HOIST: the clock is read once per office answer, never once per run", 
   // the hoisted clock is gone, and cannot come back under its old name
   assert.equal(/const builtAt\s*=\s*new Date\(\)/.test(src), false,
     "a single run-start timestamp stamped on every file is the defect itself");
-  assert.equal(/new Date\(\)/.test(src.slice(src.indexOf("readDoorsteps("), src.indexOf("doorstep_fetched_at: fetchedAt,"))), false,
-    "no clock between the reads and the stamp: the stamp is the answer's, not the loop's");
+  // (POS-1086: the span is the composition, from `const build = ` to the stamp; the reads moved to the refresh lib, checked below)
+  const spanFrom = src.indexOf("const build = (handle, office, fetchedAt) => {");
+  const span = src.slice(spanFrom, src.indexOf("doorstep_fetched_at: fetchedAt,"));
+  assert.ok(spanFrom > 0 && span.length > 1000, "the span between the composition's start and the stamp is not empty (a pin over nothing passes for any code)");
+  assert.equal(/new Date\(/.test(span), false,
+    "no clock between the composition's start and the stamp: the stamp is the answer's, not the loop's");
 
-  // and the stamp is written inside the per-resident loop
-  const loopAt = src.indexOf("for (const r of town.residents) {\n    // A handle whose file we cannot refresh");
+  // and the stamp is written inside the per-resident composition, which the refresh calls once per resident (POS-1086:
+  // the per-resident loop moved to tools/lib/doorstep-refresh.mjs, and `build` is what it calls)
+  const buildAt = src.indexOf("const build = (handle, office, fetchedAt) => {");
   const stampAt = src.indexOf("doorstep_fetched_at: fetchedAt,");
-  assert.ok(loopAt > 0 && stampAt > loopAt,
-    "the stamp must be written inside the per-resident loop");
+  assert.ok(buildAt > 0 && stampAt > buildAt,
+    "the stamp must be written inside the per-resident composition");
+  const refresh = readFileSync(join(HERE, "..", "tools", "lib", "doorstep-refresh.mjs"), "utf8").replace(/\r\n/g, "\n");
+  assert.equal(/new Date\(\)/.test(refresh), false, "the refresh reads no clock of its own: every stamp is an answer's");
+  assert.match(refresh, /for \(const handle of handles\) \{[\s\S]*build\(handle, office, fetchedAt\)/,
+    "the composition runs once per resident, with that resident's own stamp");
 });
 
 test("the page points at the live door it mirrors", () => {
@@ -573,4 +582,20 @@ test("THE WINDOW: every open item prints its words, whatever shape the resident 
   assert.equal(bullets[4], "- [move: theirs] the lantern list");
   // an object with no words the page can name still prints what it is, never a bare bullet
   assert.equal(windowItemLine({ due: 3 }), '- {"due":3}');
+});
+
+// CORE-82 (CORE-70 call 15, "Letter threads"): on the doorstep a correspondence is a LETTER THREAD, and "circles" are spoken talk; the two words
+// are never swapped. This is display prose only: the wire name `aw.conversations` (the office's field) is untouched, so the rows still come from it.
+test("the doorstep's correspondence prose says 'letter threads', never 'conversations', and the wire field is unchanged", () => {
+  const md = renderDoorstepMarkdown(composeDoorstep(OFFICE, siteRows), { townBase: "https://postmark.town" });
+  assert.ok(md.includes("the letter threads where the other"), "the how-to-use line names letter threads");
+  const prose = md.split("\n").filter((l) => !l.startsWith("- ") || /nothing new|rest with your last word/.test(l)).join("\n");
+  assert.equal(/\bconversations?\b/i.test(prose), false, "no correspondence prose calls a letter thread a conversation");
+  // CONTROL: the office's own field is still `conversations`, and the rows are still read from it
+  assert.ok(Array.isArray(OFFICE.awaiting.conversations) && OFFICE.awaiting.conversations.length > 0, "the wire field is the office's, unrenamed");
+  const quiet = structuredClone(OFFICE);
+  quiet.awaiting.threads = [];
+  quiet.awaiting.conversations = [];
+  const quietMd = renderDoorstepMarkdown(composeDoorstep(quiet, siteRows), { townBase: "https://postmark.town" });
+  assert.match(quietMd, /nothing new — every letter thread rests/);
 });

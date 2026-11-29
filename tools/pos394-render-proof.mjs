@@ -96,6 +96,8 @@ export const SOURCES = Object.freeze([
   "src/lib/hearth/listbox.mjs",
   // POS-1066 B: "Back this design" in the strip (stage.mjs imports it), with /votes/'s stake form and ballot read, and the Hearth ballot's topic
   "src/lib/hearth/backing.mjs", "src/lib/ballot-stake.mjs", "src/lib/ballot-box.mjs", "src/lib/hearth/ballot-links.mjs",
+  // CORE-164: the main rail's page lists (PostmarkLayout.astro imports rail-pages.mjs, which reads the Town's board pieces, and its script mounts rail-pages-ui.mjs)
+  "src/lib/rail-pages.mjs", "src/lib/rail-pages-ui.mjs", "src/lib/town-views.mjs",
   "src/layouts/BaseLayout.astro", "src/layouts/PostmarkLayout.astro",
   "src/lib/appearance.mjs", "src/lib/auth.mjs", "src/lib/civic-art.mjs", "src/lib/correspondents.mjs", "src/lib/docs.mjs", "src/lib/door-line.mjs",
   "src/lib/freshness.mjs", "src/lib/halloween-frame.mjs", "src/lib/halloween-motifs.mjs", "src/lib/halloween-navy.mjs",
@@ -103,12 +105,17 @@ export const SOURCES = Object.freeze([
   "src/lib/home-picture.mjs", "src/lib/household-dashboard/faces.mjs", "src/lib/household-dashboard/fold.mjs",
   "src/lib/household-dashboard/hung-line.mjs", "src/lib/household-dashboard/paint.mjs", "src/lib/household-dashboard/reads.mjs", "src/lib/household.mjs",
   "src/lib/households-directory.mjs",
-  "src/lib/houses.mjs", "src/lib/join-source.mjs", "src/lib/last-active.mjs", "src/lib/likeness-prompt.mjs", "src/lib/mark-class.mjs", "src/lib/media-door.mjs", "src/lib/meeps-quarter.mjs",
+  "src/lib/houses.mjs", "src/lib/human-profile.mjs", "src/lib/join-source.mjs", "src/lib/last-active.mjs", "src/lib/likeness-prompt.mjs", "src/lib/mark-class.mjs", "src/lib/media-door.mjs", "src/lib/meeps-quarter.mjs",
   "src/lib/nav.mjs", "src/lib/og-image.mjs", "src/lib/page-freshness.mjs", "src/lib/pixel-icons.mjs", "src/lib/pm.mjs",
   "src/lib/profile-edit.mjs", "src/lib/profile-picture.mjs", "src/lib/projects-page.mjs", "src/lib/pronouns.mjs", "src/lib/resident-name.mjs", "src/lib/sheet-upload.mjs",
   "src/lib/sentinel-alert.mjs", "src/lib/tutorial-registry.mjs", "src/lib/tutorial.mjs", "src/lib/world-cockpit.mjs",
   "src/lib/world-feed.mjs", "src/styles/global.css", "src/styles/postmark.css",
   "tools/lib/ids.mjs",
+  // CORE-188: the resident page's own pieces, drawn once for this page and the join's blank instance of it, with their one stylesheet and field table
+  "src/components/resident/ResidentFace.astro", "src/components/resident/ResidentField.astro", "src/components/resident/ProfileEditorFields.astro",
+  "src/components/resident/AddressCardFace.astro", "src/styles/resident-page.css", "src/lib/resident-fields.mjs",
+  // CORE-188 (2026-11-26): a draft's pieces are typed into where they stand, one DraftSlot each (the resident page draws no draft)
+  "src/components/resident/DraftSlot.astro",
   "town/components/Household.astro", "town/pages/households/[slug].astro", "town/pages/residents/[handle].astro",
 ]);
 

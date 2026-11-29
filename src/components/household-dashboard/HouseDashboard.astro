@@ -58,7 +58,7 @@ const facesByHandle = Object.fromEntries(faces.map((f) => [f.handle, {
   name: f.name, accent: f.accent, avatar: f.avatar, monogram: f.monogram, windowHung: f.windowHung,
 }]));
 ---
-<section class="hd" data-hd data-hd-view="public" data-hd-slug={slug} aria-label={`${plate}, the household`}>
+<section class="hd" data-hd data-hd-view="public" data-hd-slug={slug} data-hd-key={house.slug ?? ""} aria-label={`${plate}, the household`}>
   <script type="application/json" data-hd-faces set:html={JSON.stringify({ handles, faces: facesByHandle }).replace(/</g, "\\u003c")} />
 
   {/* ═════════ THE HOUSE ═════════ */}
@@ -219,6 +219,8 @@ const facesByHandle = Object.fromEntries(faces.map((f) => [f.handle, {
     const handles: string[] = data.handles ?? [];
     const faces = data.faces ?? {};
     const slug = root.dataset.hdSlug || handles.join("+");
+    // the registry's key, which the office's one house read asks by; `slug` is the page's path, which for a long-keyed house is not it
+    const houseKey = root.dataset.hdKey || slug;
     const seatHref = (h: string) => root.dataset.hdSlug
       ? "/households/" + root.dataset.hdSlug + "/?resident=" + encodeURIComponent(h)
       : "/residents/" + encodeURIComponent(h) + "/";
@@ -264,8 +266,8 @@ const facesByHandle = Object.fromEntries(faces.map((f) => [f.handle, {
       const key = own.join(",");
       if (reads && key === readFor) { draw(); return; }
       readFor = key;
-      // the bearer rides only the doorsteps of the reader's own residents
-      reads = await readHouse(handles, { token: own.length ? token() : null, mine: own });
+      // the bearer rides only the one house read, and only for a reader whose sign-in holds one of its residents
+      reads = await readHouse(handles, { key: houseKey, token: own.length ? token() : null, mine: own });
       draw();
     }
 
@@ -366,6 +368,9 @@ const facesByHandle = Object.fromEntries(faces.map((f) => [f.handle, {
   .hd-needs { background: var(--pm-paper); color: var(--pm-ink); border-radius: 12px; padding: 1em 1.1em 0.9em; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
   .hd-needs h2 { margin: 0; font-size: 1.35rem; color: var(--pm-ink); }
   .hd-needs .hd-meta { color: var(--pm-ink-soft); margin: 0; }
+  /* a note inside the paper card (the stance count's uncertainty, "still reading"): the card's own soft ink, as its meta line, not the dark page's
+     light tone that `.hd .hd-empty` carries (1.3:1 on this paper; UI-40, postmark#4679) */
+  .hd-needs :global(.hd-empty) { color: var(--pm-ink-soft); }
   .hd-needs ul { list-style: none; margin: 0.6em 0 0; padding: 0; }
   .hd-needs :global(li) { padding: 0.65em 0; border-top: 1px dashed var(--pm-line); }
   .hd-needs :global(li:first-child) { border-top: 0; }

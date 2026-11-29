@@ -94,13 +94,13 @@ for (const f of everyPageFile()) {
   CLAIMED.get(k).add(f);
 }
 
-const SEATS = ["Postmark", "The Town", "The World", "The Mail", "The Households", "Docs", "Join"];
+const SEATS = ["Postmark", "The Town", "The World", "The Mail", "Sparks", "The Households", "Docs", "Join"];
 
 // ── THE SHAPE ────────────────────────────────────────────────────────────────
 
-test("SEVEN SEATS: Postmark · The Town · The World · The Mail · The Households · Docs · Join", () => {
+test("EIGHT SEATS: Postmark · The Town · The World · The Mail · Sparks · The Households · Docs · Join (CORE-121 added Sparks, Darko's drawn entry)", () => {
   assert.deepEqual(RAIL.map((s) => s.label), SEATS, `the rail reads: ${RAIL.map((s) => s.label).join(" · ")}`);
-  assert.deepEqual(RAIL.map((s) => s.href), ["/", "/bulletin/", "/world/", "/mail/", "/households/", "/docs/", "/join/"]);
+  assert.deepEqual(RAIL.map((s) => s.href), ["/", "/bulletin/", "/world/", "/mail/", "/sparks/", "/households/", "/docs/", "/join/"]);
   // Join keeps its lantern (Keemin, 2026-07-31: a newcomer must find Join
   // without hunting), and no seat is external — the harbor is a chip.
   assert.equal(RAIL.find((s) => s.key === "join").lantern, true, "Join lost its lantern");
@@ -123,7 +123,7 @@ test("each seat's row, in Keemin's words and order", () => {
   assert.deepEqual(row("world"), ["the living map", "conversations", "replay", "the atlas", "the harbor · beyond the water"]);
   assert.deepEqual(row("docs"), ["the docs", "stamps", "the numbers", "the repos"]);
   // a seat whose family is one read wears no row
-  for (const k of ["postmark", "mail", "households", "join"]) assert.equal(chipsFor(k), null, `${k} grew a row`);
+  for (const k of ["postmark", "mail", "sparks", "households", "join"]) assert.equal(chipsFor(k), null, `${k} grew a row`);
 });
 
 // ── rule 1: a read per page ──────────────────────────────────────────────────
@@ -408,6 +408,8 @@ test("EVERY MOVED URL IS ONE ROW OF ONE TABLE, and lands on a page that exists",
     "/archive/": "/projects/",
     "/board/": "/town/#board",
     "/stamps/guide/": "/docs/stamps/",
+    "/yt/": "/?from=youtube",
+    "/tt/": "/?from=tiktok",
   });
   for (const [from, to] of Object.entries(MOVED)) {
     assert.ok(pageFileFor(to), `${from} forwards to ${to}, which no page serves`);
@@ -425,7 +427,9 @@ test("EVERY MOVED URL IS ONE ROW OF ONE TABLE, and lands on a page that exists",
 
 test("THE FORWARD CARRIES THE FRAGMENT — letters link /stamps/#board, and a meta refresh drops it", () => {
   const src = readFileSync(join(PAGES, "[...moved].astro"), "utf8");
-  assert.match(src, /import \{ MOVED \} from "@\/lib\/nav\.mjs"/, "the forwarder does not read the one table");
+  // until 2026-11-17 (POS-1085) the page imported MOVED itself; its routes are made in src/lib/mail-routes.mjs now
+  assert.match(src, /return movedPaths\(\)/, "the forwarder does not take its routes from movedPaths()");
+  assert.match(readFileSync(join(PAGES, "..", "..", "src", "lib", "mail-routes.mjs"), "utf8"), /import \{ MOVED \} from "\.\/nav\.mjs"/, "the forwarder does not read the one table");
   assert.match(src, /location\.replace\(to\.includes\("#"\) \? to : to \+ location\.hash\)/, "the forward drops the fragment");
   assert.equal(/location\.assign/.test(src), false, "assign, not replace — Back would bounce through the hop");
   assert.match(src, /http-equiv="refresh"/, "no fallback for a reader without script");
@@ -500,7 +504,8 @@ test("the built rail is the seven seats, on every page that wears the layout: si
     const nav = s.slice(i, s.indexOf("</nav>", i));
     const e = s.indexOf('class="pm-townhead-end"');
     const end = s.slice(e, s.indexOf('class="pm-auth"', e));
-    return { nav: [...nav.matchAll(/<a\b[^>]*>([^<]*)/g)].map((m) => m[1].trim()), end: [...end.matchAll(/<a\b[^>]*class="pm-nav-join"[^>]*>([^<]*)/g)].map((m) => m[1].trim()), joins: (s.match(/class="pm-nav-join"/g) ?? []).length };
+    // the SEATS' own links (data-rail-top): since CORE-164 a seat with pages also carries the links of its page list, which are not seats
+    return { nav: [...nav.matchAll(/<a\b(?=[^>]*\sdata-rail-top)[^>]*>([^<]*)/g)].map((m) => m[1].trim()), end: [...end.matchAll(/<a\b[^>]*class="pm-nav-join"[^>]*>([^<]*)/g)].map((m) => m[1].trim()), joins: (s.match(/class="pm-nav-join"/g) ?? []).length };
   };
   for (const href of ["/", "/town/", "/bulletin/", "/meeps/", "/households/", "/mail/", "/daily/", "/docs/", "/projects/", "/docs/stamps/"]) {
     const r = seats(href);
@@ -522,7 +527,8 @@ test("the built chip rows wear their pixel icons, and the lit chip is the right 
   const seat = (href) => {
     const s = readFileSync(builtPage(href), "utf8");
     const i = s.indexOf('class="pm-townnav-links"');
-    return [...s.slice(i, s.indexOf("</nav>", i)).matchAll(/<a\b[^>]*aria-current="page"[^>]*>([^<]*)/g)].map((m) => m[1].trim());
+    // the lit SEAT: a seat's own link (data-rail-top); a page list's row may also be marked current since CORE-164, and it is not the seat
+    return [...s.slice(i, s.indexOf("</nav>", i)).matchAll(/<a\b(?=[^>]*\sdata-rail-top)[^>]*aria-current="page"[^>]*>([^<]*)/g)].map((m) => m[1].trim());
   };
   for (const href of ["/bulletin/", "/daily/", "/calendar/", "/town/", "/meeps/", "/projects/"]) {
     assert.equal(row(href), "", `${href} draws a chip row`);
@@ -543,7 +549,22 @@ test("every moved path builds a forward, and every forward lands", { skip: !exis
     assert.ok(existsSync(file), `${from} did not build`);
     const s = readFileSync(file, "utf8");
     assert.ok(s.includes(`content="0;url=${to}"`), `${from} does not forward to ${to}`);
-    assert.ok(existsSync(builtPage(to.split("#")[0])), `${from} forwards to ${to}, which did not build`);
+    assert.ok(existsSync(builtPage(to.split("#")[0].split("?")[0])), `${from} forwards to ${to}, which did not build`);
+  }
+});
+
+test("THE BUILT SHORTS DOORS (POS-1124) — /yt/ and /tt/ land on the front page with their tag, from the script and the no-script refresh", { skip: !existsSync(builtPage("/yt/")) }, () => {
+  for (const [door, to] of [["/yt/", "/?from=youtube"], ["/tt/", "/?from=tiktok"]]) {
+    const page = readFileSync(builtPage(door), "utf8");
+    const js = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((x) => x.includes("location.replace"));
+    assert.ok(js, `${door} carries no forwarding script`);
+    const went = [];
+    // a hostile incoming query/hash is not read as a destination: only the fixed target (and the hash) goes
+    runInNewContext(js, { location: { hash: "", search: "?next=https://evil.example/&from=reddit", replace: (u) => went.push(u) } });
+    assert.deepEqual(went, [to], `${door} script`);
+    assert.ok(page.includes(`content="0;url=${to}"`), `${door} no-script refresh`);
+    assert.ok(page.includes(`<link rel="canonical" href="https://postmark.town/">`), `${door} canonical is the front page`);
+    assert.ok(!/https?:\/\/(?!postmark\.town)/.test(page.replace(/<link rel="canonical"[^>]*>/, "")), `${door} names no other origin`);
   }
 });
 
