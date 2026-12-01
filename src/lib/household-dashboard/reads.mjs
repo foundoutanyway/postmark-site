@@ -19,6 +19,7 @@
 // leaves out what that door would have filled rather than guessing at it.
 
 import { bundleUrl, bundleFrom } from "../hearth/bundle.mjs";
+import { doorstepFrom } from "../hearth/doorstep.mjs";
 
 // The cockpit's resolution (WorldCockpit.astro): a postmark.town host talks to
 // its own /api; any other host (a local build, a preview) reads the live office.
@@ -97,12 +98,13 @@ export function projectHouse(handles, agg) {
  *        token: the reader's bearer, sent only on the ONE aggregate and only when the reader's own sign-in holds a resident of this house
  *        (`mine`); never on the town-wide reads. The office's own owner gate stays what decides which residents' private segments come back.
  *        onProgress: told with a fresh snapshot each time the aggregate settles or a house-wide read lands
- * @returns {Promise<{ doorsteps, outboxes, quests, walkers, conversations, calendar, pending, waiting }>}
- *          the finished answer: `pending` and `waiting` are empty
+ * @returns {Promise<{ doorsteps, outboxes, quests, walkers, conversations, calendar, doorstep, pending, waiting }>}
+ *          the finished answer: `pending` and `waiting` are empty; `doorstep` is the house's doorstep model (hearth/doorstep.mjs)
  */
 export async function readHouse(handles, { key = null, token = null, mine = [], onProgress = null } = {}) {
   const api = officeOrigin();
-  const state = { doorsteps: {}, outboxes: {}, quests: {}, walkers: null, conversations: null, calendar: null };
+  // `doorstep` is null until the aggregate settles (a painter reads `pending` for "still reading")
+  const state = { doorsteps: {}, outboxes: {}, quests: {}, walkers: null, conversations: null, calendar: null, doorstep: null };
   const pending = new Set(handles);
   const waiting = new Set(["walkers", "conversations", "calendar"]);
   // the maps are rebuilt in the house's own order, so what a snapshot holds never depends on who answered first
@@ -126,6 +128,9 @@ export async function readHouse(handles, { key = null, token = null, mine = [], 
   const house = async () => {
     const agg = key ? await getJSON(houseUrl(api, key), token && mine.length ? token : null) : null;
     Object.assign(state, projectHouse(handles, agg));
+    // THE HOUSE'S DOORSTEP (UI-55), from this same answer: no read of its own. It keeps the scope it was asked under (the held handles the bearer
+    // rode for, none for a visitor), so its private rows are never painted under another reader's (hearth/doorstep.mjs § privateShown).
+    state.doorstep = doorstepFrom(agg, { handles, scope: token && mine.length ? mine : [] });
     pending.clear();
     tell();
   };

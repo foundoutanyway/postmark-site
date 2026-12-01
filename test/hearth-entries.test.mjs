@@ -151,7 +151,8 @@ test("private slots ship hidden and marked private, in the static page and in ev
     assert.match(tag, /\bhidden\b/, `${name} ships hidden`);
     assert.ok(open.length > 0);
   }
-  assert.deepEqual(SLOT_NAMES.filter((n) => SLOTS[n].private).sort(), ["mail", "needs-you"]);
+  // UI-55 adds the doorstep's two private parts: who is near the house's residents, and where they are
+  assert.deepEqual(SLOT_NAMES.filter((n) => SLOTS[n].private).sort(), ["here", "mail", "nearby", "needs-you"]);
   const css = read("src/components/hearth/hearth-host.css");
   assert.match(css, /\.hearth-stage\[data-hd-view="public"\] \[data-private\] \{ display: none !important; \}/, "a public view hides private parts and a template cannot unhide them");
   const paint = read("src/lib/hearth/paint.mjs");

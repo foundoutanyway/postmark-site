@@ -35,6 +35,7 @@ import { hearthApi, runEntryScript, emit } from "./script.mjs";
 import { paintHouse, paintReadingMark, writeLook } from "../household-dashboard/paint.mjs";
 import { readingOf } from "../household-dashboard/fold.mjs";
 import { paintExtras, startCountdown } from "./paint.mjs";
+import { paintDoorstep } from "./paint-doorstep.mjs";
 import { mountBehaviors } from "./behaviors.mjs";
 import { whichDesign } from "./which-design.mjs";
 import { notYours, meAnswered } from "./not-yours.mjs";
@@ -152,6 +153,7 @@ export function mountHearth(root, { loadScript } = {}) {
     mountPicker();
     paintHouse(stage, reads, ctx);
     paintExtras(stage, reads, extras, ctx);
+    paintDoorstep(stage, reads, ctx);   // UI-55: the doorstep's five parts, from the same house read (no read of their own)
     drawV2();
     stopCount();
     stopCount = startCountdown(stage, reads, ctx);

@@ -38,6 +38,8 @@ import HearthPicker from "./HearthPicker.astro";
 import HearthSetup from "./HearthSetup.astro";
 import HouseRail from "@/components/HouseRail.astro";
 import "./hearth-host.css";
+// the site's one look of a named resident (CORE-178): the doorstep's parts (UI-55) paint their residents live with resident-mention.mjs § mentionNode
+import "@/styles/resident-mention.css";
 import media from "@/data/postmark/media.json";
 import bulletinAll from "@/data/postmark/bulletin.json";
 import { residentFace } from "@/lib/household-dashboard/faces.mjs";
