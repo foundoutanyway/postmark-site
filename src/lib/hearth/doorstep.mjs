@@ -24,12 +24,20 @@
 //
 // TWO SCOPES, KEPT APART. The REQUEST scope (`scope` here: the held handles the read was asked with) is the page's freshness: a painter shows private
 // rows only while the reader's scope is still that one (privateShown), so a sign-out or another sign-in never shows the last reader's rows. The
-// ENTITLED scope (`entitled.held`) is the office's answer: the residents it actually served private rows for, which may be fewer. Only those are drawn.
+// ENTITLED scope (`entitled.held`) is the office's answer: the residents it actually served private rows for, in its own (registry) order. Those are
+// drawn, ALL of them: the office's current held list, never cut to the build's older roster (a resident newer than the build is drawn as plain words,
+// nearPerson's no-face, no-page fallback). `scope.of` is the house's ASHORE count, and `held` also carries held residents who are not ashore, so the
+// model's `whole` (this sign-in holds every resident ashore) is counted from the ashore rows, never from the build's roster or held's length.
+//
+// EACH FACT ON ITS OWN. A resident's You row says unavailable when one of its reads failed and keeps the one that answered (d391 § youRow: a failed quest
+// read with a known unread count, or the reverse); its Here row has its own state. A known fact is never dropped for a neighbouring failure.
 //
 // UNKNOWN IS NOT EMPTY. A source the office could not read (`{ unavailable }`) and a field it did not carry stay unknown, and a painter says it could not
 // be read; only an answer that is there and empty is drawn as empty. Authored words (quest, event, place, ballot and headline titles) are kept whole.
-// Destinations come from canonical ids, never from a title: an event's id is its page (calendar.mjs § eventHref), a headline's slug its bulletin page;
-// quests and ballots lead to their boards (the site has no page per quest or per ballot); a place has no page here and stays words.
+// Destinations come from canonical ids, never from a title, and only to a page the build actually made: an event's id leads to its page and a
+// headline's slug to its bulletin page only when the build's own page sets carry them (Hearth.astro bakes allEventViews/eventParams and noticePages;
+// eventLink, noticeLink); a newer or excluded one stays its whole title, as words. Quests lead to their board, and ballots to the votes board (the site
+// has no page per quest or per ballot); a place has no page here and stays words.
 //
 // Pure: no DOM, no fetch.
 
@@ -77,11 +85,11 @@ export function townOf(t) {
   const votes = openList(t.votes, (v) => (isObj(v) && text(v.title) && text(v.topic) ? { title: text(v.title), topic: text(v.topic), href: "/votes/" } : null));
   const ev = isObj(t.event) && !unavailable(t.event) ? t.event : null;
   const one = (e, phase) => (isObj(e) && text(e.title) ? {
-    phase, title: text(e.title), starts: text(e.starts), href: eventHref(e.id),
+    phase, title: text(e.title), starts: text(e.starts), id: text(e.id),
     place: isObj(e.place) && text(e.place.name) ? { name: text(e.place.name), href: null } : null,
   } : null);
   const headline = isObj(t.headline) && !unavailable(t.headline) && text(t.headline.title)
-    ? { title: text(t.headline.title), href: text(t.headline.slug) ? `/bulletin/${encodeURIComponent(t.headline.slug.trim())}/` : null } : null;
+    ? { title: text(t.headline.title), slug: text(t.headline.slug) } : null;
   return {
     quests: quests?.rows ?? null, questsTotal: quests?.total ?? 0,
     votes: votes?.rows ?? null, votesTotal: votes?.total ?? 0,
@@ -99,15 +107,30 @@ export function nearbyOf(n) {
   return { active, more: count(n.more_active) ?? 0, quiet: count(n.quiet) };
 }
 
-/** One held resident's rows, from the office's You and Here rows for them. */
+/**
+ * A town destination only to a page the build made (`pages`: the build's own sets, baked by Hearth.astro), else null and the title stays words.
+ * @param {{ events?: string[], notices?: string[] } | null} pages
+ */
+export const eventLink = (id, pages) => (id && (pages?.events ?? []).includes(id) ? eventHref(id) : null);
+export const noticeLink = (slug, pages) => (slug && (pages?.notices ?? []).includes(slug) ? `/bulletin/${encodeURIComponent(slug)}/` : null);
+
+/**
+ * One held resident's rows, from the office's You and Here rows for them, EACH FACT ON ITS OWN: You's unread and progress are kept whichever of them
+ * answered (its state says one failed), and Here keeps its own state. Not ashore (either row says so) is the resident's, and carries no facts.
+ */
 function residentOf(handle, you, here) {
-  const state = stateOf(you?.state ?? here?.state);
-  if (state !== "ready") return { handle, state, reason: text(you?.unavailable) ?? text(here?.unavailable) };
-  const progress = list(you?.progress)?.map((p) => (isObj(p) && text(p.title) ? { title: text(p.title), progress: text(p.progress), href: "/town/quests/" } : null)).filter(Boolean) ?? null;
-  const h = isObj(here) && here.state !== "unavailable" ? here : null;
+  const youState = isObj(you) ? stateOf(you.state) : "unavailable";
+  const hereState = isObj(here) ? stateOf(here.state) : "unavailable";
+  const away = youState === "not_ashore" || hereState === "not_ashore";
+  const y = isObj(you) && !away ? you : null;
+  const h = isObj(here) && !away && hereState === "ready" ? here : null;
+  const progress = list(y?.progress)?.map((p) => (isObj(p) && text(p.title) ? { title: text(p.title), progress: text(p.progress), href: "/town/quests/" } : null)).filter(Boolean) ?? null;
   return {
-    handle, state,
-    unread: count(you?.unread),
+    handle,
+    state: away ? "not_ashore" : youState === "ready" && hereState === "ready" ? "ready" : "unavailable",
+    you: { state: away ? "not_ashore" : youState, reason: text(you?.unavailable) },
+    here: { state: away ? "not_ashore" : hereState, reason: text(here?.unavailable) },
+    unread: count(y?.unread),
     progress,
     hereKnown: !!h,
     // a place the office answered (a place, or null: not at a named place) apart from one it did not answer at all
@@ -127,7 +150,7 @@ function residentOf(handle, you, here) {
  */
 export function doorstepFrom(agg, { handles = [], scope = [] } = {}) {
   const key = [...scope].sort().join(",");
-  const none = { scope: key, viewer: "town", entitled: null, town: null, needs: null, residents: [], held: 0 };
+  const none = { scope: key, viewer: "town", entitled: null, town: null, needs: null, residents: [], held: 0, ashore: 0, whole: false };
   if (!isObj(agg) || !isObj(agg.residents)) return { served: false, failed: true, ...none };
   const d = agg.doorstep;
   if (!isObj(d) || d.serves !== SERVES) return { served: false, failed: false, ...none };
@@ -135,13 +158,17 @@ export function doorstepFrom(agg, { handles = [], scope = [] } = {}) {
   // the house's own rows only for a house viewer, asked with a scope, and only for the residents the office says it served (the entitled scope)
   const house = d.viewer === "house" && scope.length > 0 && isObj(d.scope) && Array.isArray(d.scope.held);
   if (!house) return { served: true, failed: false, ...none, town };
-  const entitled = new Set(d.scope.held.map(handleOf).filter(Boolean));
+  // the office's held list, in its own (registry) order, every one of them: a resident newer than this build's roster is drawn, never dropped
+  const entitled = [...new Set(d.scope.held.map(handleOf).filter(Boolean))];
   const byHandle = (rows) => new Map((list(rows) ?? []).filter((r) => isObj(r) && handleOf(r.handle)).map((r) => [handleOf(r.handle), r]));
   const you = byHandle(d.you?.residents), here = byHandle(d.here?.residents);
-  const residents = handles.filter((h) => entitled.has(h)).map((h) => residentOf(h, you.get(h) ?? null, here.get(h) ?? null));
+  const residents = entitled.map((h) => residentOf(h, you.get(h) ?? null, here.get(h) ?? null));
   const needs = isObj(d.you?.needs) && !unavailable(d.you.needs) && Array.isArray(d.you.needs.lines)
     ? { count: count(d.you.needs.count), lines: d.you.needs.lines.map((l) => (isObj(l) && text(l.what) ? { what: text(l.what) } : null)).filter(Boolean) } : null;
-  return { served: true, failed: false, scope: key, viewer: "house", entitled: { held: [...entitled], of: count(d.scope.of) }, town, needs, residents, held: residents.length };
+  // WHOLE: this sign-in holds every resident ASHORE (`of` is the ashore count; held also carries the held not ashore); unknown `of` is never whole
+  const of = count(d.scope.of), ashore = residents.filter((r) => r.state !== "not_ashore").length;
+  return { served: true, failed: false, scope: key, viewer: "house", entitled: { held: entitled, of }, town, needs, residents, held: residents.length,
+    ashore, whole: of != null && ashore >= of };
 }
 
 /** Whether a model's private rows may be shown to the reader now: an owner, under the very scope the read was asked with. */
@@ -159,9 +186,9 @@ export function nearLine(n, shown = SHOWN_NEAR) {
   return { named, all, unnamed: all - named.length, quiet: n.quiet };
 }
 
-/** The unread letters over the residents the office counted for, and how many of the drawn residents it could not count. */
+/** The unread letters over the residents the office counted for (a known count, whatever else of theirs failed), and how many held it could not count. */
 export function unreadOf(rows) {
-  const counted = rows.filter((r) => r.state === "ready" && r.unread != null);
+  const counted = rows.filter((r) => r.unread != null);
   return { total: counted.reduce((n, r) => n + r.unread, 0), counted: counted.length, short: rows.length - counted.length };
 }
 
@@ -174,7 +201,7 @@ export function unreadOf(rows) {
  */
 export function houseYouOf(model, ctx = {}) {
   if (!ctx.owner || !privateShown(model, ctx.mine ?? [])) return null;
-  return { needs: model.needs, unread: unreadOf(model.residents), whole: model.held >= (ctx.handles ?? []).length };
+  return { needs: model.needs, unread: unreadOf(model.residents), whole: model.whole, held: model.held };
 }
 
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
@@ -187,13 +214,17 @@ export function needsWords(needs) {
   return [...lead, ...needs.lines.map((l) => ({ cls: null, text: l.what }))];
 }
 
-/** The unread sum, in words, said for the residents it covers: "across the house" only when every resident was counted. */
+/**
+ * The unread sum, in words, said for the residents it covers: "across the house" only when this sign-in holds every resident ashore AND each held one
+ * was counted; a complete count for a partial sign-in says whose; an incomplete one says how many of the held it covers ("counted for 12 of the 14
+ * residents this sign-in holds (2 not counted)"), never "across the house".
+ */
 export function unreadWords(you) {
-  const u = you.unread;
+  const u = you.unread, held = u.counted + u.short;
   if (!u.counted) return { cls: "hd-empty", text: "Unread letters could not be counted just now." };
-  const over = you.whole && !u.short ? " across the house" : ` for the ${plural(u.counted, "resident")} this sign-in holds that could be counted`;
-  const short = u.short ? ` (${plural(u.short, "held resident")} not counted)` : "";
-  return { cls: null, text: (u.total ? `${plural(u.total, "unread letter")}${over}` : `No unread letters${over}`) + short };
+  const sum = u.total ? plural(u.total, "unread letter") : "No unread letters";
+  if (!u.short) return { cls: null, text: sum + (you.whole ? " across the house" : ` for the ${plural(held, "resident")} this sign-in holds`) };
+  return { cls: null, text: `${sum}, counted for ${u.counted} of the ${plural(held, "resident")} this sign-in holds (${u.short} not counted)` };
 }
 
 /**

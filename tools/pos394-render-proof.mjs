@@ -120,6 +120,8 @@ export const SOURCES = Object.freeze([
   // roll that names the people near a resident (Hearth.astro imports the roll and its stylesheet)
   "src/lib/hearth/doorstep.mjs", "src/lib/hearth/paint-doorstep.mjs", "src/lib/calendar.mjs",
   "src/lib/resident-mention.mjs", "src/lib/resident-mentions.mjs", "src/lib/resident-mention-roll.mjs", "src/lib/resident-link.mjs", "src/styles/resident-mention.css",
+  // UI-59 FIX 2: the event and notice page sets Hearth.astro bakes, so a doorstep link leads only to a page the build made
+  "src/lib/bulletin-notice.mjs", "src/lib/bulletin-cards.mjs",
   "town/components/Household.astro", "town/pages/households/[slug].astro", "town/pages/residents/[handle].astro",
 ]);
 
@@ -215,6 +217,9 @@ const DATA = {
   "hearths.json": [{ id: "default", title: "Invented default", author: "pos394", line: "An invented entry for the POS-394 render proof.", html: "<hearth-house></hearth-house><hearth-residents></hearth-residents>", css: "" }],
   "hearth-setup.json": { source: "HEARTH-SETUP.md", bytes: 0, sha256: null, text: null },   // POS-1021: the setup prompt box draws nothing without the town's doc
   "bulletin.json": [],
+  // UI-59 FIX 2: the calendar and the lasting event list, for the Hearth's event page set; invented, empty, in the office's shapes
+  "calendar.json": { as_of: null, now: [], coming: [], ended: [], total: 0 },
+  "events.json": { as_of: null, past: { events: [], next: null, note: null, read: "absent" }, evidence: {} },
   "renditions.json": [],
   "letters.json": [],
   // Household.astro lists a resident's projects (POS-855); an invented, empty record

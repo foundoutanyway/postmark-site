@@ -18,7 +18,7 @@
 // TEXT ONLY. Every title the town or a resident wrote goes in through textContent, whole; residents are the site's one mention (resident-mention.mjs §
 // mentionNode); links are only the ones the model admitted (a site path or https).
 
-import { splitResidents, nearLine, nearPerson, needsWords, unreadWords, SHOWN_ROWS } from "./doorstep.mjs";
+import { splitResidents, nearLine, nearPerson, needsWords, unreadWords, eventLink, noticeLink, SHOWN_ROWS } from "./doorstep.mjs";
 import { mentionModel, mentionNode } from "../resident-mention.mjs";
 
 const el = (tag, cls, text) => {
@@ -72,7 +72,7 @@ function voteRows(ul, town) {
 }
 
 /** The doorstep's town lines: open quests (a count and the first), the event on now or next, open votes, the headline. */
-function townLines(ul, town) {
+function townLines(ul, town, ctx) {
   if (!town) return said(ul, "The town’s facts could not be read just now.");
   const line = (label, ...nodes) => { const li = el("li"); li.append(el("span", "hx-ds-k", label), ...nodes); ul.appendChild(li); };
   if (town.quests == null) line("Quests", el("span", "hd-empty", "could not be read"));
@@ -85,7 +85,7 @@ function townLines(ul, town) {
   else if (!town.event) line("Event", el("span", null, "nothing on the calendar"));
   else {
     const e = town.event;
-    line(e.phase === "now" ? "On now" : "Next", link(e.title, e.href),
+    line(e.phase === "now" ? "On now" : "Next", link(e.title, eventLink(e.id, ctx.pages)),
       ...(e.place ? [el("span", "hx-dq-sub", ", at "), link(e.place.name, e.place.href)] : []),
       ...(e.phase === "next" && e.starts ? [el("span", "hx-dq-sub", ` · ${e.starts}`)] : []));
   }
@@ -93,7 +93,7 @@ function townLines(ul, town) {
   else line("Votes", ...(town.votes.length ? [el("span", null, `${plural(Math.max(town.votesTotal, town.votes.length), "open vote")}: `), link(town.votes[0].title, town.votes[0].href)] : [el("span", null, "none open")]));
   // a bulletin with nothing posted draws no line (the other three say "none"); one that could not be read says so
   if (!town.headlineKnown) line("Bulletin", el("span", "hd-empty", "could not be read"));
-  else if (town.headline) line("Bulletin", link(town.headline.title, town.headline.href));
+  else if (town.headline) line("Bulletin", link(town.headline.title, noticeLink(town.headline.slug, ctx.pages)));
 }
 
 // ── the house's half (private) ──────────────────────────────────────────────
@@ -114,13 +114,13 @@ function residentRows(box, rows, ctx, draw) {
   }
 }
 
-/** A resident the office could not answer for, said as such (never left out, never a zero). */
-const stateWords = (r) => (r.state === "not_ashore" ? "not ashore" : "could not be read just now");
+/** A fact the office could not answer, said as such (never left out, never a zero): `s` is that fact's own state (You's or Here's). */
+const stateWords = (s) => (s === "not_ashore" ? "not ashore" : "could not be read just now");
 
 function progressRow(r, ctx) {
   const li = el("li", "hx-dq-row");
   li.append(houseMention(r.handle, ctx));
-  if (r.state !== "ready") { li.append(el("span", "hd-empty", ` · ${stateWords(r)}`)); return li; }
+  if (r.state === "not_ashore") { li.append(el("span", "hd-empty", ` · ${stateWords(r.state)}`)); return li; }
   if (r.progress == null) { li.append(el("span", "hd-empty", " · quest progress could not be read")); return li; }
   if (!r.progress.length) { li.append(el("span", "hx-dq-sub", " · no quests under way")); return li; }
   const q = el("span", "hx-dq-steps");
@@ -136,7 +136,7 @@ function progressRow(r, ctx) {
 /** Who is near: the people it names, the active ones it counts but does not name ("and 2 more"), and, apart, the quiet ones around. */
 function nearbyWords(r, ctx) {
   const out = [];
-  if (r.state !== "ready") return [el("span", "hd-empty", ` · ${stateWords(r)}`)];
+  if (r.here.state !== "ready") return [el("span", "hd-empty", ` · ${stateWords(r.here.state)}`)];
   if (!r.nearby) return [el("span", "hd-empty", " · who is near could not be read")];
   const { named, all, unnamed, quiet } = nearLine(r.nearby);
   if (!all) {
@@ -160,7 +160,7 @@ function nearbyRow(r, ctx) {
 
 /** Where they stand: a place, "not at a named place" (the office answered none), or could not be read (it did not answer). */
 function placeWords(r) {
-  if (r.state !== "ready") return [el("span", "hd-empty", ` · ${stateWords(r)}`)];
+  if (r.here.state !== "ready") return [el("span", "hd-empty", ` · ${stateWords(r.here.state)}`)];
   if (!r.hereKnown || !r.placeKnown) return [el("span", "hd-empty", " · where they stand could not be read")];
   const out = [el("span", null, " → "), r.place ? link(r.place.name, r.place.href) : el("span", "hx-dq-sub", "not at a named place")];
   for (const h of r.happening ?? []) out.push(el("span", "hx-dq-sub", ` · ${h.what}${h.place ? `, at ${h.place}` : ""}`));
@@ -173,9 +173,15 @@ function hereRow(r, ctx) {
   return li;
 }
 
-/** "This sign-in holds 3 of the house's 14 residents": a partial key is told what it sees, never shown the house as if it were all. */
-function scopeNote(box, model, ctx) {
-  if (model.held < ctx.handles.length) said(box, `This sign-in holds ${model.held} of the house’s ${plural(ctx.handles.length, "resident")}; the others’ rows are not shown here.`, "hx-dq-scope");
+/**
+ * "This sign-in holds 2 of the house's 13 residents ashore": a partial key is told what it sees, never shown the house as if it were all. Counted from the
+ * office's answer (its ashore count, `scope.of`, against the held rows ashore), never from the build's roster.
+ */
+function scopeNote(box, model) {
+  if (model.whole) return;
+  const of = model.entitled?.of;
+  said(box, of == null ? "The office did not say how many of the house’s residents are ashore, so these may not be all of its rows."
+    : `This sign-in holds ${model.ashore} of the house’s ${plural(of, "resident")} ashore; the others’ rows are not shown here.`, "hx-dq-scope");
 }
 
 /**
@@ -222,7 +228,7 @@ function paintWhole(part, model, mine, reads, ctx) {
   const you = part.querySelector('[data-hx-ds="you"]'), here = part.querySelector('[data-hx-ds="here"]'), town = part.querySelector('[data-hx-ds="town"]');
   const townList = town.querySelector("[data-hx-ds-rows]");
   townList.textContent = "";
-  townLines(townList, model.town);
+  townLines(townList, model.town, ctx);
   if (!mine || !model.residents.length) { shut(you); shut(here); return; }
   // YOU: what needs the house and its new letters (the Needs you and Mail parts' own facts), then each resident's quest progress
   const yb = you.querySelector("[data-hx-ds-rows]");
@@ -230,7 +236,7 @@ function paintWhole(part, model, mine, reads, ctx) {
   const yl = el("ul", "hx-list");
   youLines(yl, ctx.you);
   yb.appendChild(yl);
-  const withProgress = model.residents.filter((r) => r.state !== "ready" || r.progress == null || r.progress.length);
+  const withProgress = model.residents.filter((r) => r.state === "not_ashore" || r.progress == null || r.progress.length);
   if (withProgress.length) residentRows(yb, withProgress, ctx, (r) => progressRow(r, ctx));
   scopeNote(yb, model, ctx);
   you.hidden = false;
@@ -239,7 +245,7 @@ function paintWhole(part, model, mine, reads, ctx) {
   hb.textContent = "";
   residentRows(hb, model.residents, ctx, (r) => {
     const li = hereRow(r, ctx);
-    if (r.state === "ready") li.append(...nearbyWords(r, ctx));
+    if (r.here.state === "ready") li.append(...nearbyWords(r, ctx));
     return li;
   });
   here.hidden = false;

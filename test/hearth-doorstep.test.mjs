@@ -24,7 +24,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { SLOTS, SLOT_NAMES, slotTag } from "../src/lib/hearth/slots.mjs";
 import { sanitizeHtml } from "../src/lib/hearth/sanitize-html.mjs";
-import { doorstepFrom, privateShown, splitResidents, townOf, nearbyOf, nearLine, nearPerson, personOf, unreadOf, houseYouOf, needsWords, unreadWords, SERVES, SHOWN_RESIDENTS } from "../src/lib/hearth/doorstep.mjs";
+import { doorstepFrom, privateShown, splitResidents, townOf, nearbyOf, nearLine, nearPerson, personOf, unreadOf, houseYouOf, needsWords, unreadWords, eventLink, noticeLink, SERVES, SHOWN_RESIDENTS } from "../src/lib/hearth/doorstep.mjs";
 import { readHouse, houseUrl, doorstepUrl } from "../src/lib/household-dashboard/reads.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -123,9 +123,10 @@ test("(3) fourteen residents: the town and Needs-you once, each held resident's 
   you[3] = { handle: "r03", state: "not_ashore", unread: null, progress: null };
   you[9] = { handle: "r09", state: "unavailable", unread: null, progress: null, unavailable: "the quest board did not answer" };
   const here = handles.map((h, i) => hereRow(h, i)).filter((r) => r.handle !== "r07");      // the office said nothing of r07's Here
-  const m = doorstepFrom(house(handles, { held: [...handles].reverse(), you: you.filter((r) => r.handle !== "r07"), here }), { handles, scope: handles });
-  assert.deepEqual(m.residents.map((r) => r.handle), handles, "the house's own order, whatever order the office's held list came in");
-  assert.deepEqual([m.residents[3].state, m.residents[7].state, m.residents[9].state, m.residents[9].reason], ["not_ashore", "unavailable", "unavailable", "the quest board did not answer"], "never silently left out");
+  const m = doorstepFrom(house(handles, { held: handles, you: you.filter((r) => r.handle !== "r07"), here }), { handles, scope: handles });
+  assert.deepEqual(m.residents.map((r) => r.handle), handles, "the office's held list, in its registry order");
+  assert.deepEqual([m.residents[3].state, m.residents[7].state, m.residents[9].state, m.residents[9].you.reason], ["not_ashore", "unavailable", "unavailable", "the quest board did not answer"], "never silently left out");
+  assert.deepEqual([m.residents[9].here.state, m.residents[9].placeKnown], ["ready", true], "a failed You leaves Here its own answer");
   assert.deepEqual([m.needs.lines.length, m.town.quests.length, m.town.questsTotal], [1, 2, 6], "Needs-you and the town once, not once per resident");
   const u = unreadOf(m.residents);
   const counted = handles.filter((h, i) => ![3, 7, 9].includes(i));
@@ -148,10 +149,9 @@ test("(3) the ENTITLED scope draws: a partial sign-in sees the residents the off
   assert.deepEqual([town.viewer, town.residents, town.needs], ["town", [], null]);
   // and a visitor's request draws none even if a house viewer's answer came back
   assert.deepEqual(doorstepFrom(house(handles, { held: ["r2"] }), { handles, scope: [] }).residents, []);
-  // the unread line says over whom it was counted: the house only when this sign-in holds every resident and each was counted ((7) runs the words)
-  const model = read("src/lib/hearth/doorstep.mjs");
-  assert.match(model, /whole: model\.held >= \(ctx\.handles \?\? \[\]\)\.length/);
-  assert.match(model, /const over = you\.whole && !u\.short \? " across the house" : ` for the \$\{plural\(u\.counted, "resident"\)\} this sign-in holds that could be counted`;/);
+  // WHOLE is the office's: every resident ashore held ((7) and (8) run the words)
+  assert.deepEqual([part.whole, part.ashore], [false, 2]);
+  assert.equal(doorstepFrom(house(handles, { held: handles }), { handles, scope: handles }).whole, true);
 });
 
 // ── (4) kinds of nothing, unknown, whole words, destinations ────────────────
@@ -198,9 +198,12 @@ test("(4) authored words are kept whole, and every destination comes from an id,
   const t = townOf({ quests: { open: 1, rows: [{ id: "q1", title: long, reward: long }] }, event: { now: null, next: { id: "harbor/swap", title: long, starts: long, place: { name: long, mark: "m" } } },
     votes: { open: 1, rows: [{ topic: "t1", post: "p1", title: long }] }, headline: { slug: "the slug", title: long } });
   for (const s of [t.quests[0].title, t.quests[0].reward, t.event.title, t.event.starts, t.event.place.name, t.votes[0].title, t.headline.title]) assert.equal(s, long.trim());
-  // the ids: an event's id is its page; a headline's slug its bulletin page; quests and ballots their boards; a place no page; nothing from a title
-  assert.deepEqual([t.event.phase, t.event.href, t.headline.href, t.quests[0].href, t.votes[0].href, t.event.place.href], ["next", "/events/harbor/swap/", "/bulletin/the%20slug/", "/town/quests/", "/votes/", null]);
-  assert.equal(townOf({ event: { now: { id: "not-a-host-slug", title: "x" }, next: null } }).event.href, null, "an id that is no event page links nowhere");
+  // the ids: an event's id is its page and a headline's slug its bulletin page, when the build made that page; quests and ballots their boards;
+  // a place no page; nothing from a title
+  const pages = { events: ["harbor/swap"], notices: ["the slug"] };
+  assert.deepEqual([t.event.phase, eventLink(t.event.id, pages), noticeLink(t.headline.slug, pages), t.quests[0].href, t.votes[0].href, t.event.place.href],
+    ["next", "/events/harbor/swap/", "/bulletin/the%20slug/", "/town/quests/", "/votes/", null]);
+  assert.equal(eventLink("not-a-host-slug", { events: ["not-a-host-slug"] }), null, "an id that is no event page links nowhere");
   assert.equal(townOf({ votes: { open: 1, rows: [{ title: "no topic" }] } }).votes.length, 0, "a ballot without its topic is not drawn as one");
   const m = doorstepFrom(house(["a"], { held: ["a"], you: [{ handle: "a", state: "ready", unread: 0, progress: [{ id: "q", title: long, progress: long }] }],
     here: [{ handle: "a", state: "ready", place: { what: long }, happening: [{ what: long, place: { id: "p", name: long } }] }] }), { handles: ["a"], scope: ["a"] });
@@ -265,8 +268,8 @@ test("(6) who a person near a resident is: a housemate as the house draws them, 
   // the roll is the build's own (resident-mentions.mjs § mentionOf), only for residents the build made a page for, carried in the page's faces JSON
   const hearth = read("src/components/hearth/Hearth.astro");
   assert.match(hearth, /\.filter\(\(m: any\) => m\?\.kind === "resident" && m\.href\)/);
-  assert.match(hearth, /json\(\{ handles: faces\.map\(\(f\) => f\.handle\), faces: facesByHandle, people, aliases: mentionAliases \}\)/);
-  assert.match(read("src/lib/hearth/stage.mjs"), /people: data\.people \?\? \{\}, aliases: data\.aliases \?\? \{\} \};/);
+  assert.match(hearth, /json\(\{ handles: faces\.map\(\(f\) => f\.handle\), faces: facesByHandle, people, aliases: mentionAliases, pages \}\)/);
+  assert.match(read("src/lib/hearth/stage.mjs"), /people: data\.people \?\? \{\}, aliases: data\.aliases \?\? \{\}, pages: data\.pages \?\? null \};/);
 });
 
 // ── (7) one set of facts ────────────────────────────────────────────────────
@@ -286,9 +289,9 @@ test("(7) Needs you, the mail summary and the doorstep's You say ONE set of fact
   const you = handles.map((h, i) => youRow(h, i + 1));
   you[2] = { handle: "c", state: "unavailable", unread: null, progress: null, unavailable: "unread mail could not be read" };
   const short = houseYouOf(doorstepFrom(house(handles, { held: handles, you }), { handles, scope: handles }), ctx(handles));
-  assert.equal(unreadWords(short).text, "3 unread letters for the 2 residents this sign-in holds that could be counted (1 held resident not counted)");
+  assert.equal(unreadWords(short).text, "3 unread letters, counted for 2 of the 3 residents this sign-in holds (1 not counted)", "never 'across the house' for an incomplete sum");
   const part = houseYouOf(doorstepFrom(house(handles, { held: ["a", "b"] }), { handles, scope: ["a", "b"] }), ctx(["a", "b"]));
-  assert.equal(unreadWords(part).text, "1 unread letter for the 2 residents this sign-in holds that could be counted", "a partial sign-in's sum is said over whom");
+  assert.equal(unreadWords(part).text, "1 unread letter for the 2 residents this sign-in holds", "a partial sign-in's sum is said over whom");
   // the stage makes the facts once, before any painter, and each of the three parts draws from them; the old fold stands only without them
   const stage = read("src/lib/hearth/stage.mjs");
   assert.ok(stage.indexOf("ctx.you = houseYouOf(reads.doorstep, ctx);") < stage.indexOf("paintHouse(stage, reads, ctx);"));
@@ -296,6 +299,87 @@ test("(7) Needs you, the mail summary and the doorstep's You say ONE set of fact
   const paint = read("src/lib/hearth/paint.mjs");
   assert.match(paint, /for \(const w of needsWords\(ctx\.you\.needs\)\)/);
   assert.match(paint, /const u = unreadWords\(ctx\.you\);/);
-  assert.match(paint, /paintNeedsYou\(root, ctx\);\n\s*paintMail\(root, reads, ctx\);/);
+  assert.match(paint, /paintNeedsYou\(root, reads, ctx\);\n\s*paintMail\(root, reads, ctx\);/);
   assert.match(read("src/lib/hearth/paint-doorstep.mjs"), /for \(const w of \[\.\.\.needsWords\(you\.needs\), unreadWords\(you\)\]\)/);
+});
+
+
+// ── (8) each fact on its own (FIX 2, item 1; the ready office d391dec7 § youRow, hereRow) ──
+
+test("(8) a known fact is kept when its neighbour failed: progress failed with mail known, mail failed with progress known, Here failed with You known", () => {
+  const hs = ["pf", "mf", "hf"];
+  const m = doorstepFrom(house(hs, { held: hs,
+    you: [
+      { handle: "pf", state: "unavailable", unread: 4, progress: null, unavailable: "quest progress could not be read" },
+      { handle: "mf", state: "unavailable", unread: null, progress: [{ id: "q", title: "Map the north shore", progress: "2/5 today" }], unavailable: "unread mail could not be read" },
+      { handle: "hf", state: "ready", unread: 3, progress: [] },
+    ],
+    here: [hereRow("pf"), hereRow("mf"), { handle: "hf", state: "unavailable", place: null, nearby: null, happening: [], unavailable: "the World did not answer" }] }), { handles: hs, scope: hs });
+  const [pf, mf, hf] = m.residents;
+  assert.deepEqual([pf.unread, pf.progress, pf.you.state, pf.here.state, pf.place?.name], [4, null, "unavailable", "ready", "Room 0"], "progress failed: the unread count and Here stand");
+  assert.deepEqual([mf.unread, mf.progress.map((p) => p.progress), mf.you.state, mf.here.state], [null, ["2/5 today"], "unavailable", "ready"], "mail failed: the progress stands");
+  assert.deepEqual([hf.unread, hf.progress, hf.you.state, hf.here.state, hf.here.reason, hf.hereKnown], [3, [], "ready", "unavailable", "the World did not answer", false], "Here failed: You stands");
+  const you = houseYouOf(m, { owner: true, mine: hs, handles: hs });
+  assert.deepEqual(you.unread, { total: 7, counted: 2, short: 1 });
+  assert.equal(unreadWords(you).text, "7 unread letters, counted for 2 of the 3 residents this sign-in holds (1 not counted)");
+  // Facet's counterexample, its desired outcome: one resident, progress failed, 4 unread known, Here ready
+  const one = doorstepFrom(house(["a"], { held: ["a"], you: [{ handle: "a", state: "unavailable", unread: 4, progress: null, unavailable: "quest progress could not be read" }], here: [hereRow("a")] }), { handles: ["a"], scope: ["a"] });
+  assert.deepEqual([one.residents[0].unread, one.residents[0].place.name], [4, "Room 0"]);
+  assert.equal(unreadWords(houseYouOf(one, { owner: true, mine: ["a"], handles: ["a"] })).text, "4 unread letters across the house");
+  const paint = read("src/lib/hearth/paint-doorstep.mjs");
+  assert.match(paint, /if \(r\.here\.state !== "ready"\) return \[el\("span", "hd-empty", ` · \$\{stateWords\(r\.here\.state\)\}`\)\];/, "Here says its own state");
+  assert.match(paint, /if \(r\.state === "not_ashore"\) \{ li\.append\(el\("span", "hd-empty", ` · \$\{stateWords\(r\.state\)\}`\)\); return li; \}\n\s*if \(r\.progress == null\)/, "progress says its own");
+});
+
+// ── (9) the office's current held rows, and honest coverage (FIX 2, item 2) ──
+
+test("(9) a resident newer than the build is drawn, plainly; whole is the office's ashore count; an incomplete sum is never the house's", () => {
+  // Facet's counterexample: the office holds and serves two; this build's page knows one. Both are drawn; the sum is the whole house's
+  const cur = doorstepFrom(house(["a", "b"], { held: ["a", "b"], you: [youRow("a", 2), { ...youRow("b"), unread: 7 }] }), { handles: ["a"], scope: ["a"] });
+  assert.deepEqual([cur.residents.map((r) => r.handle), cur.entitled.of, cur.whole], [["a", "b"], 2, true]);
+  assert.equal(unreadWords(houseYouOf(cur, { owner: true, mine: ["a"], handles: ["a"] })).text, "9 unread letters across the house");
+  assert.deepEqual(nearPerson({ handle: "b" }, { handles: ["a"], faces: {}, seatHref: (h) => `/residents/${h}/`, people: {} }), { handle: "b", face: null, href: null }, "no face, no page for one the build has not met");
+  // fourteen held, one not ashore (of: 13 ashore), one uncounted: the sign-in holds the whole house, and the count says it is incomplete
+  const hs = Array.from({ length: 14 }, (_, i) => `r${i}`);
+  const you = hs.map((h, i) => youRow(h, i));
+  you[3] = { handle: "r3", state: "not_ashore", unread: null, progress: null };
+  you[7] = { handle: "r7", state: "unavailable", unread: null, progress: [], unavailable: "unread mail could not be read" };
+  const d = house(hs, { held: hs, you });
+  d.doorstep.scope.of = 13;
+  const m = doorstepFrom(d, { handles: hs, scope: hs });
+  assert.deepEqual([m.held, m.ashore, m.entitled.of, m.whole], [14, 13, 13, true], "held carries the not-ashore resident; of is the ashore count");
+  assert.equal(unreadWords(houseYouOf(m, { owner: true, mine: hs, handles: hs })).text.replace(/^\d+ unread letters/, "N unread letters"),
+    "N unread letters, counted for 12 of the 14 residents this sign-in holds (2 not counted)");
+  // a partial key, all counted, and one whose office gave no ashore count: never whole
+  const part = doorstepFrom(house(hs, { held: ["r1", "r2"] }), { handles: hs, scope: ["r1", "r2"] });
+  assert.equal(part.whole, false);
+  const noOf = house(["a"], { held: ["a"] }); delete noOf.doorstep.scope.of;
+  assert.equal(doorstepFrom(noOf, { handles: ["a"], scope: ["a"] }).whole, false, "an unknown ashore count is not whole");
+  assert.match(read("src/lib/hearth/paint-doorstep.mjs"), /`This sign-in holds \$\{model\.ashore\} of the house’s \$\{plural\(of, "resident"\)\} ashore; the others’ rows are not shown here\.`/);
+});
+
+// ── (10) destinations and words agree (FIX 2, item 4) ──────────────────────────
+
+test("(10) an event or headline links only to a page this build made; a newer or excluded one keeps its whole title as words; ballots go to the board, and say so", () => {
+  const pages = { events: ["harbor/lantern-swap"], notices: ["release-notes"] };
+  assert.equal(eventLink("harbor/lantern-swap", pages), "/events/harbor/lantern-swap/", "a known built event");
+  assert.equal(eventLink("harbor/next-week", pages), null, "an event newer than the build: words");
+  assert.equal(noticeLink("release-notes", pages), "/bulletin/release-notes/", "a known built notice");
+  assert.equal(noticeLink("frontier-valley", pages), null, "a posting outside the site's bulletin projection: words");
+  assert.equal(noticeLink("ferrys-daily", pages), null, "an excluded posting: words");
+  assert.equal(eventLink("harbor/lantern-swap", null), null, "no page sets: no links");
+  // the sets are the routes' own (events/[host]/[slug].astro: allEventViews + eventParams; bulletin/[slug].astro: noticePages)
+  const hearth = read("src/components/hearth/Hearth.astro");
+  assert.match(hearth, /events: allEventViews\(calendarAll, eventsAll\)\.filter\(\(e: any\) => eventParams\(e\.id\)\)\.map\(\(e: any\) => e\.id\),/);
+  assert.match(hearth, /notices: noticePages\(bulletinAll as any\[\]\)\.map\(\(p: any\) => p\.slug\),/);
+  assert.match(read("town/pages/events/[host]/[slug].astro"), /return allEventViews\(calendar, eventsData\)\n\s*\.map\(\(event\) => \(\{ params: eventParams\(event\.id\)/);
+  assert.match(read("town/pages/bulletin/[slug].astro"), /return noticePages\(bulletin\)\.map/);
+  const paint = read("src/lib/hearth/paint-doorstep.mjs");
+  assert.match(paint, /link\(e\.title, eventLink\(e\.id, ctx\.pages\)\)/);
+  assert.match(paint, /link\(town\.headline\.title, noticeLink\(town\.headline\.slug, ctx\.pages\)\)/);
+  assert.match(paint, /if \(!href\) return el\("span", "hx-dq-title", title\);/, "no page: the whole title, as words");
+  // the votes part's words match where its rows lead
+  assert.equal(SLOTS.votes.label, "the town's open votes, each leading to the town's votes board");
+  assert.match(read("src/components/hearth/HearthSlot.astro"), /the town’s open ballots, on the town’s votes board/);
+  assert.doesNotMatch(read("src/components/hearth/HearthSlot.astro"), /each on its own page/);
 });

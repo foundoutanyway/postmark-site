@@ -85,9 +85,10 @@ export function mountHearth(root, { loadScript } = {}) {
 
   const phone = window.matchMedia("(max-width: 760px)");
   // `people` and `aliases`: the build's public roll (Hearth.astro), so a person the doorstep names near a resident is drawn with their build face and page
-  // where the build has one, and as plain words where it has not (hearth/doorstep.mjs § nearPerson)
+  // where the build has one, and as plain words where it has not (hearth/doorstep.mjs § nearPerson). `pages`: the event and notice pages the build made,
+  // so a doorstep link leads only to a page that exists (doorstep.mjs § eventLink, noticeLink)
   const ctx = { handles, faces, slug, seatHref, residentHref: seatHref, storage, filter: { kind: "all", who: "all" }, expanded: false, feedSort: "newest",
-    people: data.people ?? {}, aliases: data.aliases ?? {} };
+    people: data.people ?? {}, aliases: data.aliases ?? {}, pages: data.pages ?? null };
 
   // v2: THE PUBLIC BUNDLE, THE HUNG WINDOWS AND THE HOUSE'S OWN SCRIPT. The bundle is read once, signed out (reads.mjs § readHearthBundle), and the
   // same answer paints the site's v2 slots and is handed to the entry's script. `scriptState` is what the script's getters read (hearthApi).

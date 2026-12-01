@@ -13,7 +13,8 @@
 // that read has answered or failed, and says "could not be read" only for the second.
 
 import { marksOf, mailOf, postsOf, townEventsOf, placesOf, chartOf, countdownOf, leftWords } from "./fold.mjs";
-import { feedOf, whenOf, dayWordOf, NOT_READING } from "../household-dashboard/fold.mjs";
+import { feedOf, whenOf, dayWordOf, needsOf, NOT_READING } from "../household-dashboard/fold.mjs";
+import { needsDetail } from "../household-dashboard/paint.mjs";
 import { needsWords, unreadWords } from "./doorstep.mjs";
 
 const el = (tag, cls, text) => {
@@ -84,10 +85,12 @@ export function paintMarks(root, items, ctx) {
 }
 
 /**
- * Needs you, from the office's own facts when the stage holds them for this scope (`ctx.you`, UI-59: the same words the doorstep's You says);
- * otherwise the dashboard's fold drew it (household-dashboard/paint.mjs § paintNeeds). A reader who is not the house's own leaves it empty.
+ * Needs you, from the office's own facts when the stage holds them for this scope (`ctx.you`, UI-59: the same totals and words the doorstep's You
+ * says), and BENEATH them the detail the house acts on, from the same read's fresh, entitled segments (household-dashboard/paint.mjs § needsDetail,
+ * without a second total): whose marks wait on a stance, each letter that never arrived with its "read it" link, the marks at risk. Otherwise the
+ * dashboard's fold drew it (§ paintNeeds). A reader who is not the house's own leaves it empty.
  */
-export function paintNeedsYou(root, ctx) {
+export function paintNeedsYou(root, reads, ctx) {
   const box = root.querySelector("[data-hd-needs-box]");
   const ul = box?.querySelector("[data-hd-needs]");
   if (!ul) return;
@@ -95,6 +98,7 @@ export function paintNeedsYou(root, ctx) {
   if (!ctx.you) return;
   ul.textContent = "";
   for (const w of needsWords(ctx.you.needs)) { const li = el("li"); li.appendChild(el("p", w.cls, w.text)); ul.appendChild(li); }
+  needsDetail(ul, needsOf(ctx.handles, reads.doorsteps), ctx, { totals: false });
   box.hidden = false;
 }
 
@@ -221,7 +225,7 @@ export function paintExtras(root, reads, extras, ctx) {
   const items = feedOf(ctx.handles, reads, ctx.now);
   paintPosts(root, extras, ctx);
   paintMarks(root, items, ctx);
-  paintNeedsYou(root, ctx);
+  paintNeedsYou(root, reads, ctx);
   paintMail(root, reads, ctx);
   paintTown(root, reads, ctx);
   paintMap(root, reads, ctx);
