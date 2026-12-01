@@ -14,6 +14,7 @@
 
 import { marksOf, mailOf, postsOf, townEventsOf, placesOf, chartOf, countdownOf, leftWords } from "./fold.mjs";
 import { feedOf, whenOf, dayWordOf, NOT_READING } from "../household-dashboard/fold.mjs";
+import { needsWords, unreadWords } from "./doorstep.mjs";
 
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -82,10 +83,40 @@ export function paintMarks(root, items, ctx) {
   }
 }
 
+/**
+ * Needs you, from the office's own facts when the stage holds them for this scope (`ctx.you`, UI-59: the same words the doorstep's You says);
+ * otherwise the dashboard's fold drew it (household-dashboard/paint.mjs § paintNeeds). A reader who is not the house's own leaves it empty.
+ */
+export function paintNeedsYou(root, ctx) {
+  const box = root.querySelector("[data-hd-needs-box]");
+  const ul = box?.querySelector("[data-hd-needs]");
+  if (!ul) return;
+  if (!ctx.owner) { ul.textContent = ""; box.hidden = true; return; }
+  if (!ctx.you) return;
+  ul.textContent = "";
+  for (const w of needsWords(ctx.you.needs)) { const li = el("li"); li.appendChild(el("p", w.cls, w.text)); ul.appendChild(li); }
+  box.hidden = false;
+}
+
 export function paintMail(root, reads, ctx) {
   const box = root.querySelector("[data-hx-mail]");
   if (!box) return;
-  if (!ctx.owner) { box.hidden = true; return; }       // private: the house's own sign-in, and no one else's
+  if (!ctx.owner) { listOf(box, "[data-hx-mail-list]"); box.hidden = true; return; }       // private: the house's own sign-in, and no one else's
+  if (ctx.you) {
+    // the office's own facts for this scope (UI-59): its unread, and its count of what waits on a word, as the doorstep's You and Needs you say them
+    const ul = listOf(box, "[data-hx-mail-list]");
+    const u = unreadWords(ctx.you);
+    ul.appendChild(el("li", u.cls, u.text));
+    const n = ctx.you.needs;
+    if (!n) said(ul, "What needs the house could not be read just now.");
+    else if (n.count > 0) ul.appendChild(el("li", null, needsWords(n)[0].text));
+    else if (n.count === 0) ul.appendChild(el("li", "hd-calm", "Nothing waits on a word from the house."));
+    // the house's own letters waiting for the crossing are neither a need nor an unread: the aggregate's alone, as before
+    const waiting = mailOf(ctx.handles, reads.doorsteps)?.waiting ?? 0;
+    if (waiting > 0) ul.appendChild(el("li", null, plural(waiting, "letter") + " waiting for the crossing"));
+    box.hidden = false;
+    return;
+  }
   const stillOut = (ctx.reading ?? NOT_READING).residents.length;
   const m = mailOf(ctx.handles, reads.doorsteps);
   if (!m && stillOut) return;              // no doorstep has answered yet, and some are still coming: the box stays hidden
@@ -190,6 +221,7 @@ export function paintExtras(root, reads, extras, ctx) {
   const items = feedOf(ctx.handles, reads, ctx.now);
   paintPosts(root, extras, ctx);
   paintMarks(root, items, ctx);
+  paintNeedsYou(root, ctx);
   paintMail(root, reads, ctx);
   paintTown(root, reads, ctx);
   paintMap(root, reads, ctx);

@@ -156,7 +156,9 @@ test("private slots ship hidden and marked private, in the static page and in ev
   const css = read("src/components/hearth/hearth-host.css");
   assert.match(css, /\.hearth-stage\[data-hd-view="public"\] \[data-private\] \{ display: none !important; \}/, "a public view hides private parts and a template cannot unhide them");
   const paint = read("src/lib/hearth/paint.mjs");
-  assert.match(paint, /if \(!ctx\.owner\) \{ box\.hidden = true; return; \}/, "the mail slot is painted for the house's own sign-in only");
+  // UI-59: and emptied as it is hidden, as Needs you is on the Hearth, so no earlier reader's counts stay in the page
+  assert.match(paint, /if \(!ctx\.owner\) \{ listOf\(box, "\[data-hx-mail-list\]"\); box\.hidden = true; return; \}/, "the mail slot is painted for the house's own sign-in only");
+  assert.match(paint, /if \(!ctx\.owner\) \{ ul\.textContent = ""; box\.hidden = true; return; \}/, "the Hearth's Needs you is emptied for anyone else");
 });
 
 test("the stage reads with the reader's bearer only when the sign-in holds a resident of the house, on the one house read, and nowhere else", () => {

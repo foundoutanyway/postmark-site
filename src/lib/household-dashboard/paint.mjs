@@ -97,7 +97,8 @@ export function paintHouse(root, reads, ctx) {
   paintClocks(root, clocksOf(handles, reads.doorsteps), now, ctx.reading ?? NOT_READING);
   paintFeed(root, items, ctx);
   const needs = needsOf(handles, reads.doorsteps);
-  if (owner) paintNeeds(root, needs, ctx);
+  // a Hearth with the office's own doorstep facts for this scope (ctx.you, UI-59) says Needs you from those instead (hearth/paint.mjs § paintNeedsYou)
+  if (owner && !ctx.you) paintNeeds(root, needs, ctx);
   paintNextBoat(root, owner ? needs.pending : [], ctx);
   paintCards(root, items, reads, ctx);
   paintEditLinks(root, ctx);

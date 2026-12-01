@@ -166,6 +166,37 @@ export function unreadOf(rows) {
 }
 
 /**
+ * What waits on the house and what is unread, for ONE page, from one set of facts: the office's own (POS-1311 `you`) when the
+ * projection is served to this very scope, so the doorstep's You, Needs you and the mail summary cannot disagree. Null when it is
+ * not: a design with no doorstep part never asks for it (no new read), and its Needs you and mail keep the aggregate's fold.
+ * `needs.count` is everything waiting (bounces and alerts too, which have no line of their own); `lines` are one row per kind.
+ * @returns {null | { needs: null | { count: number, lines: object[] }, unread: { total, counted, short }, whole: boolean }}
+ */
+export function houseYouOf(model, ctx = {}) {
+  if (!ctx.owner || !privateShown(model, ctx.mine ?? [])) return null;
+  return { needs: model.needs, unread: unreadOf(model.residents), whole: model.held >= (ctx.handles ?? []).length };
+}
+
+const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
+/** What waits on the house, in words ({ cls, text } rows), for every part that says it: the office's count first, then its lines, whole. */
+export function needsWords(needs) {
+  if (!needs || (needs.count == null && !needs.lines.length)) return [{ cls: "hd-empty", text: "What needs the house could not be read just now." }];
+  if (!needs.count && !needs.lines.length) return [{ cls: "hd-calm", text: "Nothing needs you right now." }];
+  const lead = needs.count > 0 ? [{ cls: null, text: `${plural(needs.count, "thing")} ${needs.count === 1 ? "waits" : "wait"} on a word from the house` }] : [];
+  return [...lead, ...needs.lines.map((l) => ({ cls: null, text: l.what }))];
+}
+
+/** The unread sum, in words, said for the residents it covers: "across the house" only when every resident was counted. */
+export function unreadWords(you) {
+  const u = you.unread;
+  if (!u.counted) return { cls: "hd-empty", text: "Unread letters could not be counted just now." };
+  const over = you.whole && !u.short ? " across the house" : ` for the ${plural(u.counted, "resident")} this sign-in holds that could be counted`;
+  const short = u.short ? ` (${plural(u.short, "held resident")} not counted)` : "";
+  return { cls: null, text: (u.total ? `${plural(u.total, "unread letter")}${over}` : `No unread letters${over}`) + short };
+}
+
+/**
  * Who a person near a resident is, for the site's one mention, from what the page knows (a structured handle, never a sentence):
  *   · a resident of THIS house: the page's own face and their page;
  *   · another resident the build made a page for (the baked roll, `ctx.people`, after the build's renames, `ctx.aliases`): their build face and page;

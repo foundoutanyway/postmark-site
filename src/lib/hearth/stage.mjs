@@ -36,6 +36,7 @@ import { paintHouse, paintReadingMark, writeLook } from "../household-dashboard/
 import { readingOf } from "../household-dashboard/fold.mjs";
 import { paintExtras, startCountdown } from "./paint.mjs";
 import { paintDoorstep } from "./paint-doorstep.mjs";
+import { houseYouOf } from "./doorstep.mjs";
 import { mountBehaviors } from "./behaviors.mjs";
 import { whichDesign } from "./which-design.mjs";
 import { notYours, meAnswered } from "./not-yours.mjs";
@@ -151,6 +152,9 @@ export function mountHearth(root, { loadScript } = {}) {
     // an owner's view needs the reader's sign-in to hold residents here AND the reads on hand to be that scope's own
     ctx.owner = ctx.mine.length > 0 && readsFor === ctx.mine.join(",");
     ctx.reading = readingOf(reads);       // what is still out: every painter says "still reading" for it, never "nothing" or "did not answer"
+    // UI-59: what waits on the house and its unread, ONE set of facts for the page: the office's own when the doorstep projection is this scope's (Needs you,
+    // the mail summary and the doorstep's You all say it), else null and the old parts keep the aggregate's fold (a design with no doorstep part asks nothing new)
+    ctx.you = houseYouOf(reads.doorstep, ctx);
     for (const b of root.querySelectorAll("[data-hd-signin]")) b.hidden = !document.querySelector("[data-auth-signin]") || !!token();
     // signed in, but not as anyone of this house: say so, rather than an unanswered question (the house slot's own line)
     // (not before /me has answered: a first sign-in's owner would see it flash, lib/hearth/not-yours.mjs)

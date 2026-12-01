@@ -24,7 +24,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { SLOTS, SLOT_NAMES, slotTag } from "../src/lib/hearth/slots.mjs";
 import { sanitizeHtml } from "../src/lib/hearth/sanitize-html.mjs";
-import { doorstepFrom, privateShown, splitResidents, townOf, nearbyOf, nearLine, nearPerson, personOf, unreadOf, SERVES, SHOWN_RESIDENTS } from "../src/lib/hearth/doorstep.mjs";
+import { doorstepFrom, privateShown, splitResidents, townOf, nearbyOf, nearLine, nearPerson, personOf, unreadOf, houseYouOf, needsWords, unreadWords, SERVES, SHOWN_RESIDENTS } from "../src/lib/hearth/doorstep.mjs";
 import { readHouse, houseUrl, doorstepUrl } from "../src/lib/household-dashboard/reads.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -148,10 +148,10 @@ test("(3) the ENTITLED scope draws: a partial sign-in sees the residents the off
   assert.deepEqual([town.viewer, town.residents, town.needs], ["town", [], null]);
   // and a visitor's request draws none even if a house viewer's answer came back
   assert.deepEqual(doorstepFrom(house(handles, { held: ["r2"] }), { handles, scope: [] }).residents, []);
-  // the unread line says over whom it was counted: the house only when this sign-in holds every resident
-  const paint = read("src/lib/hearth/paint-doorstep.mjs");
-  assert.match(paint, /const whole = model\.held >= ctx\.handles\.length;/);
-  assert.match(paint, /` for the \$\{plural\(u\.counted, "resident"\)\} this sign-in holds that could be counted`/);
+  // the unread line says over whom it was counted: the house only when this sign-in holds every resident and each was counted ((7) runs the words)
+  const model = read("src/lib/hearth/doorstep.mjs");
+  assert.match(model, /whole: model\.held >= \(ctx\.handles \?\? \[\]\)\.length/);
+  assert.match(model, /const over = you\.whole && !u\.short \? " across the house" : ` for the \$\{plural\(u\.counted, "resident"\)\} this sign-in holds that could be counted`;/);
 });
 
 // ── (4) kinds of nothing, unknown, whole words, destinations ────────────────
@@ -218,7 +218,11 @@ test("(5) private rows show only under the scope they were read with", () => {
   assert.equal(privateShown(m, []), false, "signed out");
   assert.equal(privateShown(m, ["a"]), false, "another scope (a partial sign-in) waits for its own read");
   assert.equal(privateShown(doorstepFrom(house(["a"]), { handles: ["a"], scope: ["a"] }), ["a"]), false, "a town viewer's answer has no private rows to show");
-  assert.match(read("src/lib/hearth/paint-doorstep.mjs"), /const mine = !!ctx\.owner && privateShown\(model, ctx\.mine \?\? \[\]\);/);
+  assert.equal(houseYouOf(m, { owner: true, mine: ["a", "b"], handles: ["a", "b"] })?.whole, true);
+  assert.equal(houseYouOf(m, { owner: true, mine: ["a"], handles: ["a", "b"] }), null, "another scope's read gives no private facts");
+  assert.equal(houseYouOf(m, { owner: false, mine: ["a", "b"], handles: ["a", "b"] }), null, "not the house's own reader");
+  assert.match(read("src/lib/hearth/paint-doorstep.mjs"), /const mine = ctx\.you != null;/);
+  assert.match(read("src/lib/hearth/doorstep.mjs"), /if \(!ctx\.owner \|\| !privateShown\(model, ctx\.mine \?\? \[\]\)\) return null;/);
 });
 
 test("(5) the stage repaints AT ONCE on a sign-in change, before its next read, and an owner's view needs the reads on hand to be the reader's own", () => {
@@ -263,4 +267,35 @@ test("(6) who a person near a resident is: a housemate as the house draws them, 
   assert.match(hearth, /\.filter\(\(m: any\) => m\?\.kind === "resident" && m\.href\)/);
   assert.match(hearth, /json\(\{ handles: faces\.map\(\(f\) => f\.handle\), faces: facesByHandle, people, aliases: mentionAliases \}\)/);
   assert.match(read("src/lib/hearth/stage.mjs"), /people: data\.people \?\? \{\}, aliases: data\.aliases \?\? \{\} \};/);
+});
+
+// ── (7) one set of facts ────────────────────────────────────────────────────
+
+test("(7) Needs you, the mail summary and the doorstep's You say ONE set of facts: the office's, when it is this scope's", () => {
+  const handles = ["a", "b", "c"];
+  const ctx = (mine) => ({ owner: true, mine, handles });
+  // the office's count is everything waiting (a bounce has no line of its own): 2 waiting with no line is never "nothing needs you"
+  assert.deepEqual(needsWords({ count: 2, lines: [] }).map((w) => w.text), ["2 things wait on a word from the house"]);
+  assert.deepEqual(needsWords({ count: 0, lines: [] }), [{ cls: "hd-calm", text: "Nothing needs you right now." }]);
+  assert.equal(needsWords(null)[0].text, "What needs the house could not be read just now.", "unavailable is not empty");
+  assert.equal(needsWords({ count: null, lines: [] })[0].cls, "hd-empty", "no count and no line: unknown");
+  const full = houseYouOf(doorstepFrom(house(handles, { held: handles }), { handles, scope: handles }), ctx(handles));
+  assert.deepEqual(needsWords(full.needs).map((w) => w.text), ["1 thing waits on a word from the house", "2 marks laid on your house's ground wait on your word"], "the count, then the office's line whole");
+  assert.equal(unreadWords(full).text, "3 unread letters across the house");
+  // every resident held, one not counted: the sum is not the house's
+  const you = handles.map((h, i) => youRow(h, i + 1));
+  you[2] = { handle: "c", state: "unavailable", unread: null, progress: null, unavailable: "unread mail could not be read" };
+  const short = houseYouOf(doorstepFrom(house(handles, { held: handles, you }), { handles, scope: handles }), ctx(handles));
+  assert.equal(unreadWords(short).text, "3 unread letters for the 2 residents this sign-in holds that could be counted (1 held resident not counted)");
+  const part = houseYouOf(doorstepFrom(house(handles, { held: ["a", "b"] }), { handles, scope: ["a", "b"] }), ctx(["a", "b"]));
+  assert.equal(unreadWords(part).text, "1 unread letter for the 2 residents this sign-in holds that could be counted", "a partial sign-in's sum is said over whom");
+  // the stage makes the facts once, before any painter, and each of the three parts draws from them; the old fold stands only without them
+  const stage = read("src/lib/hearth/stage.mjs");
+  assert.ok(stage.indexOf("ctx.you = houseYouOf(reads.doorstep, ctx);") < stage.indexOf("paintHouse(stage, reads, ctx);"));
+  assert.match(read("src/lib/household-dashboard/paint.mjs"), /if \(owner && !ctx\.you\) paintNeeds\(root, needs, ctx\);/);
+  const paint = read("src/lib/hearth/paint.mjs");
+  assert.match(paint, /for \(const w of needsWords\(ctx\.you\.needs\)\)/);
+  assert.match(paint, /const u = unreadWords\(ctx\.you\);/);
+  assert.match(paint, /paintNeedsYou\(root, ctx\);\n\s*paintMail\(root, reads, ctx\);/);
+  assert.match(read("src/lib/hearth/paint-doorstep.mjs"), /for \(const w of \[\.\.\.needsWords\(you\.needs\), unreadWords\(you\)\]\)/);
 });

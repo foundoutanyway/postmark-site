@@ -12,13 +12,13 @@
 //
 // PRIVATE ROWS ARE THE READER'S OWN SCOPE'S, AND LEAVE NOTHING BEHIND. The house's own half (`data-private`: what needs it, its new letters, quest progress,
 // where its residents are and who is near them) is drawn only for an owner, and only while the reader's current held residents are the very ones the read
-// was asked under (privateShown; the stage also repaints at once on a sign-in change, stage.mjs § load). Every path that does not draw a private half
+// was asked under (`ctx.you`, doorstep.mjs § houseYouOf over privateShown; the stage also repaints at once on a sign-in change, stage.mjs § load). Every path that does not draw a private half
 // EMPTIES it as well as hiding it, so no earlier reader's names, places or people stay in the page. A partial sign-in sees only the residents it holds.
 //
 // TEXT ONLY. Every title the town or a resident wrote goes in through textContent, whole; residents are the site's one mention (resident-mention.mjs §
 // mentionNode); links are only the ones the model admitted (a site path or https).
 
-import { privateShown, splitResidents, nearLine, nearPerson, unreadOf, SHOWN_ROWS } from "./doorstep.mjs";
+import { splitResidents, nearLine, nearPerson, needsWords, unreadWords, SHOWN_ROWS } from "./doorstep.mjs";
 import { mentionModel, mentionNode } from "../resident-mention.mjs";
 
 const el = (tag, cls, text) => {
@@ -180,19 +180,12 @@ function scopeNote(box, model, ctx) {
 
 /**
  * The doorstep's You lines: what needs the house, ONCE (the office's house-wide Needs-you, POS-1311 `you.needs`), then the unread letters, summed over
- * the residents the office counted, and said over whom: the whole house only when this sign-in holds every resident; otherwise the residents it holds.
- * An unread count the office could not give is said as such, never added as a zero.
+ * the residents the office counted, and said over whom: the whole house only when every resident was counted; otherwise the residents it covers.
+ * An unread count the office could not give is said as such, never added as a zero. The words are doorstep.mjs's, shared with Needs you and the
+ * mail summary (paint.mjs), over the one `houseYouOf` facts the stage hands every painter as `ctx.you`.
  */
-function youLines(ul, model, ctx) {
-  if (!model.needs) ul.appendChild(el("li", "hd-empty", "What needs the house could not be read just now."));
-  else if (!model.needs.lines.length) ul.appendChild(el("li", "hd-calm", "Nothing needs you right now."));
-  else for (const n of model.needs.lines) ul.appendChild(el("li", null, n.what));
-  const u = unreadOf(model.residents);
-  const whole = model.held >= ctx.handles.length;
-  const over = whole ? " across the house" : ` for the ${plural(u.counted, "resident")} this sign-in holds that could be counted`;
-  const short = u.short ? ` (${plural(u.short, "held resident")} not counted)` : "";
-  if (!u.counted) ul.appendChild(el("li", "hd-empty", "Unread letters could not be counted just now."));
-  else ul.appendChild(el("li", null, (u.total ? `${plural(u.total, "unread letter")}${over}` : `No unread letters${over}`) + short));
+function youLines(ul, you) {
+  for (const w of [...needsWords(you.needs), unreadWords(you)]) ul.appendChild(el("li", w.cls, w.text));
 }
 
 // ── the parts ───────────────────────────────────────────────────────────────
@@ -235,7 +228,7 @@ function paintWhole(part, model, mine, reads, ctx) {
   const yb = you.querySelector("[data-hx-ds-rows]");
   yb.textContent = "";
   const yl = el("ul", "hx-list");
-  youLines(yl, model, ctx);
+  youLines(yl, ctx.you);
   yb.appendChild(yl);
   const withProgress = model.residents.filter((r) => r.state !== "ready" || r.progress == null || r.progress.length);
   if (withProgress.length) residentRows(yb, withProgress, ctx, (r) => progressRow(r, ctx));
@@ -261,7 +254,7 @@ export function paintDoorstep(root, reads, ctx) {
   if (!parts.length) return;
   const model = reads?.doorstep ?? null;
   const reading = (ctx.reading?.residents ?? []).length > 0;
-  const mine = !!ctx.owner && privateShown(model, ctx.mine ?? []);
+  const mine = ctx.you != null;     // the stage's one houseYouOf answer: an owner, and the read on hand is this scope's own
   for (const part of parts) {
     const kind = part.dataset.hxDq;
     // nothing yet (still reading), or an office that does not serve the doorstep: the part takes no room, says nothing, and holds nothing
