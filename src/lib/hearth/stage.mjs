@@ -82,6 +82,10 @@ export function mountHearth(root, { loadScript } = {}) {
     catch { return []; }
   };
   const mine = () => (token() ? held().filter((h) => handles.includes(h)) : []);
+  // THE SIGN-IN'S WHOLE SCOPE (UI-59 FIX 3): the reads are fresh for the full held list the layout stored from /me, not for its cut to this build's
+  // roster. The office serves rows for residents newer than the build (doorstep.mjs § doorstepFrom), so a sign-in that loses one of them has changed
+  // scope even though `mine()` has not: its old rows must close at once and be read again. A visitor's is "".
+  const scopeKey = () => (token() ? [...new Set(held().filter((h) => typeof h === "string"))].sort().join(",") : "");
 
   const phone = window.matchMedia("(max-width: 760px)");
   // `people` and `aliases`: the build's public roll (Hearth.astro), so a person the doorstep names near a resident is drawn with their build face and page
@@ -151,7 +155,7 @@ export function mountHearth(root, { loadScript } = {}) {
     ctx.phone = phone.matches;
     ctx.mine = mine();
     // an owner's view needs the reader's sign-in to hold residents here AND the reads on hand to be that scope's own
-    ctx.owner = ctx.mine.length > 0 && readsFor === ctx.mine.join(",");
+    ctx.owner = ctx.mine.length > 0 && readsFor === scopeKey();
     ctx.reading = readingOf(reads);       // what is still out: every painter says "still reading" for it, never "nothing" or "did not answer"
     // UI-59: what waits on the house and its unread, ONE set of facts for the page: the office's own when the doorstep projection is this scope's (Needs you,
     // the mail summary and the doorstep's You all say it), else null and the old parts keep the aggregate's fold (a design with no doorstep part asks nothing new)
@@ -185,7 +189,7 @@ export function mountHearth(root, { loadScript } = {}) {
   let loadSeq = 0;
   async function load() {
     const own = mine();
-    const who = own.join(",");
+    const who = scopeKey();
     const askDoorstep = wantsDoorstep();
     if (reads && who === readFor && (readsDoorstep || !askDoorstep)) { draw(); return; }
     const scopeChanged = who !== readFor;

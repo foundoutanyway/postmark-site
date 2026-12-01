@@ -26,7 +26,7 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { extname, join, normalize, sep } from "node:path";
@@ -98,41 +98,48 @@ function serveDist() {
   return new Promise((ok) => server.listen(0, "127.0.0.1", () => ok(server)));
 }
 
-// DETACHED, so the whole browser is one process group that `close` kills as one
-async function launch(chrome) {
+// DETACHED, so the whole browser is one process group that `close` kills as one. `startMs` is the real 20 s startup limit; the argument exists only so
+// the failure-path tests below need not wait it out. CORE-144's lifecycle (conversations-circles.test.mjs § launch): the child is detached and its stderr
+// piped, so a start that FAILS (the timeout, an early exit, a refused socket) reaps the child, its pipe and its profile, and its timer is cleared, or the
+// dead launch keeps the process alive and the job hangs instead of failing with its real error.
+async function launch(chrome, { startMs = 20_000 } = {}) {
   const profile = mkdtempSync(join(tmpdir(), "ui59-profile-"));
   const child = spawn(chrome, ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-sync", "--disable-extensions", "--hide-scrollbars",
     "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"], detached: true });
   child.unref();
-  const wsUrl = await new Promise((ok, no) => {
-    let buf = "";
-    const t = setTimeout(() => no(new Error("no DevTools url within 20 s")), 20_000);
-    child.stderr.on("data", (d) => { buf += d; const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf); if (m) { clearTimeout(t); ok(m[1]); } });
-    child.on("exit", (c) => no(new Error(`the browser exited early (${c})`)));
-  });
-  const ws = new WebSocket(wsUrl);
-  await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
+  const reap = () => {
+    if (child.exitCode === null && child.signalCode === null) { try { process.kill(-child.pid, "SIGKILL"); } catch { try { child.kill("SIGKILL"); } catch { /* gone */ } } }
+    try { child.stderr.destroy(); } catch { /* gone */ }
+    rmSync(profile, { recursive: true, force: true });
+  };
+  let ws;
+  try {
+    const wsUrl = await new Promise((ok, no) => {
+      let buf = "";
+      const t = setTimeout(() => no(new Error(`no DevTools url within ${startMs / 1000} s`)), startMs);
+      child.stderr.on("data", (d) => { buf += d; const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf); if (m) { clearTimeout(t); ok(m[1]); } });
+      child.on("exit", (c) => { clearTimeout(t); no(new Error(`the browser exited early (${c})`)); });
+    });
+    ws = new WebSocket(wsUrl);
+    await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = () => no(new Error(`the DevTools socket did not open (${wsUrl})`)); });
+  } catch (e) { try { ws?.close(); } catch { /* gone */ } reap(); throw e; }
   let id = 0;
   const pending = new Map(), listeners = [];
+  // each CDP call's 30 s timer is cleared when its answer comes, so a settled call holds no timer
   ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } else listeners.forEach((l) => l(m)); };
   const send = (method, params = {}, sessionId) => new Promise((ok, no) => {
     const i = ++id;
-    pending.set(i, (m) => (m.error ? no(new Error(`${method}: ${m.error.message}`)) : ok(m.result)));
+    const t = setTimeout(() => { if (pending.delete(i)) no(new Error(`${method}: no answer in 30 s`)); }, 30_000);
+    pending.set(i, (m) => { clearTimeout(t); return m.error ? no(new Error(`${method}: ${m.error.message}`)) : ok(m.result); });
     ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) }));
-    setTimeout(() => { if (pending.delete(i)) no(new Error(`${method}: no answer in 30 s`)); }, 30_000);
   });
-  return { send, listeners, close: () => {
-    try { ws.close(); } catch { /* gone */ }
-    try { process.kill(-child.pid, "SIGKILL"); } catch { try { child.kill("SIGKILL"); } catch { /* gone */ } }
-    try { child.stderr.destroy(); } catch { /* gone */ }
-    rmSync(profile, { recursive: true, force: true });
-  } };
+  return { send, listeners, close: () => { try { ws.close(); } catch { /* gone */ } reap(); } };
 }
 
 // ── the invented office (POS-1311's shape, the ready producer d391dec7's) ──────
 
 const PLACES = ["the Invented Steps", "the Invented Reading Room", "the Invented Pier"];
-function houseAnswer(key, handles, own, doorstep) {
+function houseAnswer(key, handles, own, doorstep, house = handles) {
   const agg = {
     read: "house", household: key,
     residents: Object.fromEntries(handles.map((h, i) => [h, {
@@ -143,12 +150,12 @@ function houseAnswer(key, handles, own, doorstep) {
     outboxes: Object.fromEntries(handles.map((h) => [h, []])), quests: Object.fromEntries(handles.map((h) => [h, { quests: [] }])),
   };
   if (!doorstep) return agg;
-  const held = handles.filter((h) => own.includes(h));
+  const held = house.filter((h) => own.includes(h));
   agg.doorstep = { serves: "household.house.doorstep", household: key, as_of: "2026-12-01T21:00:00Z", viewer: held.length ? "house" : "town",
     town: { quests: { open: 1, rows: [{ id: "invented-q", class: "quest", title: "An invented quest", reward: null, from: "town.posts" }] }, event: { now: null, next: null },
       votes: { open: 0, rows: [] }, headline: null, lines: [] } };
   if (held.length) Object.assign(agg.doorstep, {
-    scope: { held, of: handles.length },
+    scope: { held, of: house.length },
     you: { needs: { count: 2, lines: [{ what: "1 mark laid on your house's ground waits on your word", from: "household.needs-you" }] },
       residents: held.map((h) => ({ handle: h, state: "ready", unread: 2, progress: [{ id: "invented-q", title: "An invented quest", progress: "1/5 today", from: "household.quests" }] })) },
     here: { residents: held.map((h, i) => ({ handle: h, state: "ready", place: { what: PLACES[i % PLACES.length], from: "world.you" },
@@ -161,9 +168,11 @@ function houseAnswer(key, handles, own, doorstep) {
  * One signed-in page of the house, the office answered by `office` (read at request time): /me with every resident, the saved choice none, the house
  * read with the projection when it is asked for; every other office call "none". From `office.hold = true` on, a house read is never answered.
  */
-async function openHouse(b, base, { width }) {
+async function openHouse(b, base, { width, newer = null }) {
   const { key, handles } = HOUSE;
-  const office = { hold: false, houseReads: [] };
+  // `newer`: a resident of the office's house that this build's page has no face or row for (FIX 3); the sign-in holds them too
+  const house = newer ? [...handles, newer] : handles, keyHolds = house;
+  const office = { hold: false, houseReads: [], keyHolds: null };
   const { targetId } = await b.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await b.send("Target.attachToTarget", { targetId, flatten: true });
   const S = (m, p) => b.send(m, p, sessionId);
@@ -172,7 +181,7 @@ async function openHouse(b, base, { width }) {
   // the house's own invented sign-in, in the page's storage before any script runs (only on this page's first document)
   await S("Page.addScriptToEvaluateOnNewDocument", { source: `try { if (!sessionStorage.getItem("ui59.seeded")) { sessionStorage.setItem("ui59.seeded", "1");
     localStorage.setItem("pm.oauth.token", JSON.stringify({ access_token: "invented-token", obtained: Date.now(), expires_in: 3600 }));
-    localStorage.setItem("pm.oauth.handles.cache", ${JSON.stringify(JSON.stringify(handles))}); sessionStorage.setItem("pm.oauth.handles", ${JSON.stringify(JSON.stringify(handles))}); } } catch {}` });
+    localStorage.setItem("pm.oauth.handles.cache", ${JSON.stringify(JSON.stringify(keyHolds))}); sessionStorage.setItem("pm.oauth.handles", ${JSON.stringify(JSON.stringify(keyHolds))}); } } catch {}` });
   await S("Fetch.enable", { patterns: [{ urlPattern: "*/api/*", requestStage: "Request" }] });
   b.listeners.push((m) => {
     if (m.sessionId !== sessionId || m.method !== "Fetch.requestPaused") return;
@@ -184,15 +193,16 @@ async function openHouse(b, base, { width }) {
     if (request.method === "OPTIONS") return S("Fetch.fulfillRequest", { requestId, responseCode: 204, responseHeaders: headers }).catch(() => {});
     const p = u.pathname.replace(/^\/api/, "");
     const auth = request.headers.Authorization ?? request.headers.authorization ?? null;
-    if (p === "/me") return said(200, { handles, households: {} });
+    if (p === "/me") return said(200, { handles: keyHolds, households: {} });
     if (p === "/households" && u.searchParams.get("h")) return said(200, { registry: { households: { [key]: { hearth: null } } } });
     if (p === "/household" && u.searchParams.get("read") === "house" && u.searchParams.get("full") === "true") {
       office.houseReads.push({ doorstep: u.searchParams.get("doorstep") === "true", bearer: !!auth, held: office.hold });
       if (office.hold) return;          // HELD: never answered
-      return said(200, houseAnswer(key, handles, auth ? handles : [], u.searchParams.get("doorstep") === "true"));
+      return said(200, houseAnswer(key, handles, auth ? office.keyHolds : [], u.searchParams.get("doorstep") === "true", house));
     }
     return said(404, { defect: "invented: not asked for" });
   });
+  office.keyHolds = keyHolds;
   await S("Page.navigate", { url: `${base}/households/${key}/?entry=${PROOF.id}` });
   const evalJs = async (expression) => {
     const r = await S("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
@@ -230,13 +240,15 @@ async function setup() {
   assert.ok(chrome, "built pages exist but no Chrome was found (set CHROME_BIN): this must fail, not skip");
   assert.ok(HOUSE, "the build has a household page of three or more residents");
   assert.ok(PROOF.ok && !PROOF.problems.length, "the invented design passes the site's own intake");
-  server = await serveDist(); base = `http://127.0.0.1:${server.address().port}`;
-  browser = await launch(chrome);
+  // one server for the file (a second setup after a failed one reuses or replaces it, never orphans it); a browser that fails to start closes it again
+  if (!server) { server = await serveDist(); base = `http://127.0.0.1:${server.address().port}`; }
+  try { browser = await launch(chrome); }
+  catch (e) { server.close(); server = null; base = null; throw e; }
 }
 after(() => { browser?.close(); server?.close(); });
 
-async function ownerPage() {
-  const p = await openHouse(browser, base, { width: 1280 });
+async function ownerPage(opts = {}) {
+  const p = await openHouse(browser, base, { width: 1280, ...opts });
   await p.until(`(() => { const s = document.querySelector("[data-hearth-stage]"); return s?.dataset.hearthEntry === ${JSON.stringify(PROOF.id)} && s.dataset.hdView === "owner"
     && [...s.querySelectorAll('[data-hx-ds="you"] [data-hx-ds-rows]')].some((b) => b.textContent.trim()); })()`, "the house's own doorstep, drawn");
   const before = await p.evalJs(PRIVATE_NOW);
@@ -287,4 +299,77 @@ test("UI-59: the layout's pm:lens for ANOTHER, partial sign-in clears the earlie
     const held = p.office.houseReads.filter((r) => r.held);
     assert.ok(held.length >= 1 && held.every((r) => r.bearer && r.doorstep), "the new scope's read was asked, with its sign-in, and is still unanswered");
   } finally { await p.close(); }
+});
+
+// FIX 3 (Facet's countercase): the sign-in holds a resident the office serves but this build's page does not know (no face, not in its roster). Its full
+// held list then LOSES that resident (the layout's /me stores the new list and raises pm:lens): the residents this page knows are unchanged, so a scope
+// keyed on them alone would see "the same scope", skip the read and keep the old rows, the lost resident's among them. The scope is the sign-in's whole
+// held list, so this is a change: public and empty at once, the replacement read held.
+const NEWER = "fixture-ui59-newer";
+test("UI-59 FIX 3: a full lens that loses a held resident newer than the build closes the old rows at once, with the next house read held unanswered", { skip: SKIP }, async () => {
+  await setup();
+  const p = await ownerPage({ newer: NEWER });
+  try {
+    assert.ok(!HOUSE.handles.includes(NEWER), "the newer resident is not one this build's page knows");
+    assert.ok(await p.evalJs(`[...document.querySelectorAll('[data-hearth-stage] [data-hx-dq] .hx-dq-row')].some((r) => r.textContent.includes(${JSON.stringify(NEWER)}))`),
+      "the office's current held row for the newer resident is drawn (plain words)");
+    p.office.hold = true;
+    const full = HOUSE.handles;       // the whole new held list: every resident this page knows, the newer one lost
+    const at = await p.evalJs(`(() => { const b = ${JSON.stringify(full)};
+      sessionStorage.setItem("pm.oauth.handles", JSON.stringify(b)); try { localStorage.setItem("pm.oauth.handles.cache", JSON.stringify(b)); } catch {}
+      document.dispatchEvent(new CustomEvent("pm:lens", { detail: { handles: b } }));
+      return ${PRIVATE_NOW}; })()`);
+    CLEARED(at, "in the same task as the lens");
+    assert.equal(await p.evalJs(`document.querySelector("[data-hearth-stage]").textContent.includes(${JSON.stringify(NEWER)})`), false, "the lost resident's row is gone");
+    await new Promise((r) => setTimeout(r, 1000));
+    CLEARED(await p.evalJs(PRIVATE_NOW), "a second later");
+    const held = p.office.houseReads.filter((r) => r.held);
+    assert.equal(held.length, 1, "ONE replacement read, asked with the sign-in, and still unanswered");
+    assert.ok(held[0].bearer && held[0].doorstep);
+    // the same full scope again asks nothing more (repeated identical-scope lenses stay bounded)
+    await p.evalJs(`document.dispatchEvent(new CustomEvent("pm:lens", { detail: { handles: ${JSON.stringify(full)} } }))`);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(p.office.houseReads.filter((r) => r.held).length, 1, "no second read for the same scope while its read is out");
+  } finally { await p.close(); }
+});
+
+// ── a failed browser start leaves nothing behind (CORE-144's lifecycle, FIX 3 item 1) ──────────────────────────────────────────────────────────────
+// The "browser" is a shell script, so no Chrome is needed and the real limits are not waited out. Each path must FAIL with its real error, promptly, and
+// leave no live child, no open pipe and no profile folder: a timeout (it never reports), an early exit, and a DevTools socket that refuses.
+const profiles = () => readdirSync(tmpdir()).filter((n) => n.startsWith("ui59-profile-")).sort();
+const pipes = () => process.getActiveResourcesInfo().filter((r) => r === "PipeWrap").length;
+async function failedStart(script, startMs, error) {
+  const dir = mkdtempSync(join(tmpdir(), "ui59-fake-chrome-"));
+  const pidFile = join(dir, "pid"), fake = join(dir, "fake-chrome");
+  writeFileSync(fake, `#!/bin/sh\necho $$ > "${pidFile}"\n${script}\n`, { mode: 0o755 });
+  const before = { profiles: profiles(), pipes: pipes() };
+  let pid = null;
+  try {
+    await assert.rejects(launch(fake, { startMs }), error);
+    pid = Number(readFileSync(pidFile, "utf8"));
+    assert.ok(pid > 1, "the fake browser started");
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (let i = 0; i < 75 && (alive() || pipes() > before.pipes); i++) await new Promise((r) => setTimeout(r, 40));
+    assert.equal(alive(), false, "the spawned child is reaped");
+    assert.ok(pipes() <= before.pipes, "its piped stderr is closed");
+    assert.deepEqual(profiles(), before.profiles, "its profile folder is removed");
+    pid = null;
+  } finally {
+    if (pid) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }   // only reached with a live child: an assertion above failed
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("UI-59 FIX 3: a browser that never reports a DevTools url fails the launch with its real error and leaves nothing behind", async () => {
+  await failedStart("exec sleep 300", 1500, /^Error: no DevTools url within 1\.5 s$/);
+});
+
+test("UI-59 FIX 3: a browser that exits early fails the launch with its real error and leaves nothing behind", async () => {
+  await failedStart("exit 3", 20_000, /^Error: the browser exited early \(3\)$/);
+});
+
+test("UI-59 FIX 3: a DevTools socket that refuses fails the launch and leaves nothing behind", async () => {
+  // a url on a port nobody listens on (this process's own free port, closed again before the browser names it)
+  const port = await new Promise((ok) => { const sv = http.createServer().listen(0, "127.0.0.1", () => { const p = sv.address().port; sv.close(() => ok(p)); }); });
+  await failedStart(`echo "DevTools listening on ws://127.0.0.1:${port}/devtools/browser/x" >&2\nexec sleep 300`, 20_000, /^Error: the DevTools socket did not open/);
 });

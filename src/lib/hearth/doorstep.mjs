@@ -197,11 +197,14 @@ export function unreadOf(rows) {
  * projection is served to this very scope, so the doorstep's You, Needs you and the mail summary cannot disagree. Null when it is
  * not: a design with no doorstep part never asks for it (no new read), and its Needs you and mail keep the aggregate's fold.
  * `needs.count` is everything waiting (bounces and alerts too, which have no line of their own); `lines` are one row per kind.
- * @returns {null | { needs: null | { count: number, lines: object[] }, unread: { total, counted, short }, whole: boolean }}
+ * `members` is the residents the office's needs cover (needs-you's own scope: the HELD residents ASHORE, from its current held rows, not the build's
+ * roster), so a part that adds detail beneath the total folds those and no others (hearth/paint.mjs § paintNeedsYou).
+ * @returns {null | { needs: null | { count: number, lines: object[] }, unread: { total, counted, short }, whole: boolean, held: number, members: string[] }}
  */
 export function houseYouOf(model, ctx = {}) {
   if (!ctx.owner || !privateShown(model, ctx.mine ?? [])) return null;
-  return { needs: model.needs, unread: unreadOf(model.residents), whole: model.whole, held: model.held };
+  return { needs: model.needs, unread: unreadOf(model.residents), whole: model.whole, held: model.held,
+    members: model.residents.filter((r) => r.state !== "not_ashore").map((r) => r.handle) };
 }
 
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;

@@ -98,7 +98,13 @@ export function paintNeedsYou(root, reads, ctx) {
   if (!ctx.you) return;
   ul.textContent = "";
   for (const w of needsWords(ctx.you.needs)) { const li = el("li"); li.appendChild(el("p", w.cls, w.text)); ul.appendChild(li); }
-  needsDetail(ul, needsOf(ctx.handles, reads.doorsteps), ctx, { totals: false });
+  // the detail covers the residents the total covers (FIX 3): the office's held residents ashore, never every resident the aggregate carries a public
+  // count for (the house read carries each ashore member's public stance count, held or not)
+  const detail = needsOf(ctx.you.members, reads.doorsteps);
+  // the house-wide risk block says whose it is (`stakes.scope`): beneath a held-scope total it shows only when it covers no one the total does not
+  const stakes = ctx.you.members.map((h) => reads.doorsteps?.[h]?.stakes).find(Boolean);
+  if (Array.isArray(stakes?.scope) && !stakes.scope.every((h) => ctx.you.members.includes(h))) detail.atRisk = 0;
+  needsDetail(ul, detail, ctx, { totals: false });
   box.hidden = false;
 }
 

@@ -232,7 +232,10 @@ test("(5) the stage repaints AT ONCE on a sign-in change, before its next read, 
   const stage = read("src/lib/hearth/stage.mjs");
   assert.match(stage, /reads = snapshot; readsFor = who; readsDoorstep = askDoorstep; draw\(\);/);
   assert.match(stage, /reads = done;\n\s*readsFor = who;\n\s*readsDoorstep = askDoorstep;\n\s*draw\(\);/);
-  assert.match(stage, /ctx\.owner = ctx\.mine\.length > 0 && readsFor === ctx\.mine\.join\(","\);/);
+  // FIX 3: fresh for the sign-in's WHOLE held list, not its cut to this build's roster (the mounted case is hearth-doorstep-browser.test.mjs)
+  assert.match(stage, /ctx\.owner = ctx\.mine\.length > 0 && readsFor === scopeKey\(\);/);
+  assert.match(stage, /const own = mine\(\);\n\s*const who = scopeKey\(\);/);
+  assert.match(stage, /const scopeKey = \(\) => \(token\(\) \? \[\.\.\.new Set\(held\(\)\.filter\(\(h\) => typeof h === "string"\)\)\]\.sort\(\)\.join\(","\) : ""\);/);
   const load = stage.slice(stage.indexOf("async function load()"), stage.indexOf("function say("));
   const at = (s) => load.indexOf(s);
   assert.ok(at("readFor = who;") > 0 && at("if (reads && scopeChanged) draw();") > at("readFor = who;") && at("await readHouse(") > at("if (reads && scopeChanged) draw();"), "draw() runs before the read is awaited");

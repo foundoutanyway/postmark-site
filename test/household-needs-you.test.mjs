@@ -237,7 +237,7 @@ test("UI-59: the Hearth's Needs you keeps the bounce, stance and risk detail ben
     "jumper-kino": { stances: { stances_awaiting: 2 }, awaiting: { unplaced_bounces: [] } },
     wright: { stances: { stances_awaiting: 0 }, awaiting: { unplaced_bounces: [{ date: "2026-11-30", path: "mail/2026-11-30/wright-to-nobody.md", reason: "fixture: no such address", age_days: 1 }] }, stakes: { at_risk: 1 } },
   };
-  const you = { needs: { count: 4, lines: [{ what: "2 marks laid on your house's ground wait on your word" }, { what: "1 mark of yours would be swept at the next settlement." }] } };
+  const you = { needs: { count: 4, lines: [{ what: "2 marks laid on your house's ground wait on your word" }, { what: "1 mark of yours would be swept at the next settlement." }] }, members: ["jumper-kino", "wright"] };
   paintNeedsYou(root, { doorsteps }, { ...ctx, owner: true, handles: ["jumper-kino", "wright"], you });
   const said = shown(ul);
   assert.equal(box.hidden, false);
@@ -256,4 +256,28 @@ test("UI-59: the Hearth's Needs you keeps the bounce, stance and risk detail ben
   // anyone else: emptied and hidden
   paintNeedsYou(root, { doorsteps }, { ...ctx, owner: false, handles: ["jumper-kino", "wright"], you: null });
   assert.deepEqual([ul.textContent, box.hidden], ["", true]);
+});
+
+// FIX 3: the detail covers the residents the total covers. The house read carries every ASHORE member's public stance count (the office's house bundle),
+// while needs-you counts the HELD ashore residents only: a partial sign-in's detail must not attribute an unheld resident's marks, letters or the house-wide
+// risk beneath a held-scope total. (Public counts, so not a private-data leak: a wrong total's detail.)
+test("UI-59 FIX 3: a partial sign-in's Needs-you detail folds only the held residents its total covers", async () => {
+  const { paintNeedsYou } = await import("../src/lib/hearth/paint.mjs");
+  const { root, box, ul } = page();
+  const doorsteps = {
+    "jumper-kino": { stances: { stances_awaiting: 0 }, awaiting: { unplaced_bounces: [] }, stakes: { scope: ["jumper-kino", "wright"], at_risk: 2 } },
+    wright: { stances: { stances_awaiting: 6 }, awaiting: { unplaced_bounces: [{ date: "2026-11-29", path: "mail/2026-11-29/wright.md", reason: "invented", age_days: 2 }] } },
+  };
+  const held = { needs: { count: 0, lines: [] }, members: ["jumper-kino"] };
+  paintNeedsYou(root, { doorsteps }, { ...ctx, owner: true, handles: ["jumper-kino", "wright"], you: held });
+  const said = shown(ul);
+  assert.equal(box.hidden, false);
+  assert.match(said, /^Nothing needs you right now./, "the held-scope total");
+  assert.doesNotMatch(said, /Wright|6|never arrived|read it|at risk|settlement/, "nothing of the unheld resident's, and no house-wide risk, beneath it");
+  // the same segments for a sign-in that holds both: the detail, and the risk whose scope it covers
+  paintNeedsYou(root, { doorsteps }, { ...ctx, owner: true, handles: ["jumper-kino", "wright"], you: { needs: { count: 9, lines: [] }, members: ["jumper-kino", "wright"] } });
+  const both = shown(ul);
+  assert.match(both, /Wright 6./);
+  assert.match(both, /Wright’s letter of 2026-11-29 is still unplaced/);
+  assert.match(both, /2 marks of the house’s are at risk/);
 });
