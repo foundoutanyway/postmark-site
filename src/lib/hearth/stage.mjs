@@ -115,7 +115,9 @@ export function mountHearth(root, { loadScript } = {}) {
     const hearth = hearthApi({ entryId: entry.id, stage, house, api: officeOrigin(), state: scriptState, listeners });
     runEntryScript(entry, hearth, { load: loadScript }).then((stop) => { if (seq === scriptSeq) stopScript = stop; else stop(); });
   }
-  let reads = null, extras = null, extrasAsked = false, readFor = "", stopCount = () => {};
+  // `readsFor` is the held scope the reads ON HAND were asked under (a visitor's is ""): the house's own parts are drawn only while it is the reader's
+  // scope now, so a sign-out or another sign-in never shows the last reader's private rows (UI-55 FIX 1; load() repaints at once, before its read)
+  let reads = null, readsFor = "", extras = null, extrasAsked = false, readFor = "", stopCount = () => {};
   // THE SAVED CHOICE (POS-962). `baked` is the build's own copy (Hearth.astro bakes house.hearth from households.json, the registry readSavedHearth reads): the first
   // draw starts from it, so a house with a saved choice does not flash the default. The browser read corrects a stale one. `mounted` is the dropdown, bound.
   const baked = root.dataset.hearthBaked || null;
@@ -143,12 +145,13 @@ export function mountHearth(root, { loadScript } = {}) {
     ctx.now = Date.now();
     ctx.phone = phone.matches;
     ctx.mine = mine();
-    ctx.owner = ctx.mine.length > 0;
+    // an owner's view needs the reader's sign-in to hold residents here AND the reads on hand to be that scope's own
+    ctx.owner = ctx.mine.length > 0 && readsFor === ctx.mine.join(",");
     ctx.reading = readingOf(reads);       // what is still out: every painter says "still reading" for it, never "nothing" or "did not answer"
     for (const b of root.querySelectorAll("[data-hd-signin]")) b.hidden = !document.querySelector("[data-auth-signin]") || !!token();
     // signed in, but not as anyone of this house: say so, rather than an unanswered question (the house slot's own line)
     // (not before /me has answered: a first sign-in's owner would see it flash, lib/hearth/not-yours.mjs)
-    for (const n of root.querySelectorAll("[data-hx-notyours]")) n.hidden = !notYours({ signedIn: !!token(), answered: meAnswered(sessionStorage), owner: ctx.owner });
+    for (const n of root.querySelectorAll("[data-hx-notyours]")) n.hidden = !notYours({ signedIn: !!token(), answered: meAnswered(sessionStorage), owner: ctx.mine.length > 0 });
     if (bar) paintReadingMark(bar, ctx.reading);
     mountPicker();
     paintHouse(stage, reads, ctx);
@@ -172,6 +175,10 @@ export function mountHearth(root, { loadScript } = {}) {
     const who = own.join(",");
     if (reads && who === readFor) { draw(); return; }
     readFor = who;
+    // A SIGN-IN CHANGED (pm:lens: a sign-out, or another scope): repaint NOW, before the new read is awaited. The reads on hand are another scope's
+    // (`readsFor`), so this draw is the public view of them: every private part closes and empties at once, and the new scope's own rows come only
+    // with its own read (UI-55 FIX 1).
+    if (reads) draw();
     const seq = ++loadSeq;
     const still = readingOf(reads);
     const progressive = !reads || still.residents.length > 0 || still.house.length > 0;
@@ -180,10 +187,11 @@ export function mountHearth(root, { loadScript } = {}) {
     // the house's canonical key (the registry's slug, data-hearth-key), which the one aggregate read asks by; the display slug is not it
     const done = await readHouse(handles, {
       key, token: own.length ? token() : null, mine: own,
-      onProgress: progressive ? (snapshot) => { if (seq === loadSeq) { reads = snapshot; draw(); } } : null,
+      onProgress: progressive ? (snapshot) => { if (seq === loadSeq) { reads = snapshot; readsFor = who; draw(); } } : null,
     });
     if (seq !== loadSeq || progressive) return;   // a newer read has taken over (this one's answer is stale), or the last progress was this answer and is drawn
     reads = done;
+    readsFor = who;
     draw();
   }
 
