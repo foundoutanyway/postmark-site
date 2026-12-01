@@ -1,42 +1,39 @@
-// doorstep.mjs — THE HOUSE'S DOORSTEP, AS ONE MODEL FOR FIVE HEARTH PARTS (UI-55).
+// doorstep.mjs — THE HOUSE'S DOORSTEP, AS ONE MODEL FOR FIVE HEARTH PARTS (UI-55; the site's half is UI-59).
 //
 // Darko, 2026-12-01: "the doorstep is currently a strict subset of all of the information that is potentially available in the household
 // hearth, such that a human and their agent could essentially create their own human-facing doorstep if they wanted to" — and that has to
 // become true, "without any separate scripting". The doorstep answers three parts for one resident (`you`, `here`, `town`; the office's
 // doorstep-apex.mjs § youPart, herePart, townPart). A house is all its residents' doorsteps together, so the Hearth reads ONE house-wide
-// projection of those same facts (Rivet's read on UI-55): the town's facts once, and each resident's own quest progress and entitled local
-// World context, in the registry's order, with residents who are not ashore or cannot be read said as such.
+// projection of those facts: the office's POS-1311 contract (Rivet), the `doorstep` field of the house read.
 //
-// FIVE PARTS, ONE MODEL. `<hearth-quests>`, `<hearth-votes>`, `<hearth-nearby>`, `<hearth-here>` and `<hearth-doorstep>` all draw from the
-// model this file makes from the house read the page already does (household-dashboard/reads.mjs § readHouse: one aggregate, with the house's
-// own bearer only for its own sign-in). No part fetches; a design that places all five reads nothing more than a design that places none.
+// THE CARRIER (POS-1311). `GET /household?read=house&household=<key>&full=true&doorstep=true` (reads.mjs § houseUrl, `doorstep: true`): the house
+// answer gains one top-level `doorstep`; without the flag the answer is unchanged. The page asks for it only when the drawn design places a doorstep
+// part (stage.mjs § wantsDoorstep), so a design without one costs the office nothing new. The public Hearth bundle and a design's script never ask.
+//   doorstep = { serves: "household.house.doorstep", household, as_of, viewer: "town" | "house", town, scope?, you?, here? }
+//   town     = { quests: { open, rows: [{ id, title, reward }], more? }, event: { now, next }, votes: { open, rows: [{ topic, post, title }], more? },
+//                headline: null | { slug, title } }; each source-dependent part may be `{ unavailable: "<why>" }` instead
+//   scope    = { held: [handles, registry order], of: the house's ashore members }            (house viewer only)
+//   you      = { needs: { count, lines: [{ what, from }] } | { unavailable }, residents: [{ handle, state, unread, progress, unavailable? }] }
+//   here     = { residents: [{ handle, state, unavailable?, place: null | { what, within?, near? }, nearby: null | { what, active: [{ handle, … }],
+//                more_active, quiet, unavailable? }, happening: [{ what, place?: { id, name } }] }] }
+//   state    = "ready" | "not_ashore" | "unavailable"
+// Every name the site reads is read here, in doorstepFrom, and nowhere else.
 //
-// ONE SET OF FACTS FOR WHAT NEEDS THE HOUSE. What needs the house and its new letters are NOT in this model: the doorstep's You draws them from the
-// same projection of the house aggregate the Needs you and Mail parts draw from (household-dashboard/fold.mjs § needsOf, hearth/fold.mjs § mailOf),
-// so the two can never disagree on one page. The office's doorstep counts more kinds of need than that projection carries (things set down or
-// taken by another, asks about a key, recountings, the likeness question); those wait on the office's contract (Rivet's side), not a second count here.
+// FIVE PARTS, ONE MODEL. `<hearth-quests>`, `<hearth-votes>`, `<hearth-nearby>`, `<hearth-here>` and `<hearth-doorstep>` all draw from the model this
+// file makes from the house read the page already does. No part fetches: a design that places all five reads what a design with one reads.
 //
-// PRIVATE IS PRIVATE. The town's facts are public. Each resident's quest progress, where they stand and who is near them are the house's own: the
-// office serves them only on the bearer's actual scope (never on a house-name match), and this model keeps them only when the read carried that
-// scope. `scope` is the held handles the read was asked under; a painter shows private rows only while the reader's current scope is that same one.
+// TWO SCOPES, KEPT APART. The REQUEST scope (`scope` here: the held handles the read was asked with) is the page's freshness: a painter shows private
+// rows only while the reader's scope is still that one (privateShown), so a sign-out or another sign-in never shows the last reader's rows. The
+// ENTITLED scope (`entitled.held`) is the office's answer: the residents it actually served private rows for, which may be fewer. Only those are drawn.
 //
-// UNKNOWN IS NOT EMPTY. A field the office did not carry stays unknown (null), and a painter says it could not be read; only an answer that is
-// there and empty is drawn as empty. Authored words (quest, event, place, ballot and headline titles) are kept whole; the page wraps them.
-//
-// TRANSPORT: PROVISIONAL, THE OFFICE'S TO NAME. The office serves this projection as part of the house aggregate (Rivet's side of UI-55). Its
-// field names are the office's contract and are not settled; every name the site reads is in `TRANSPORT` below and read only by `doorstepFrom`,
-// so integrating the office's names is a change to this one adapter. Until the office serves it, the aggregate carries no block, the model says
-// `served: false`, and every part draws nothing (the Hearth's rule: a part with nothing to draw yet takes no room and says nothing). Nothing here
-// stands in for a live answer.
+// UNKNOWN IS NOT EMPTY. A source the office could not read (`{ unavailable }`) and a field it did not carry stay unknown, and a painter says it could not
+// be read; only an answer that is there and empty is drawn as empty. Authored words (quest, event, place, ballot and headline titles) are kept whole.
+// Destinations come from canonical ids, never from a title: an event's id is its page (calendar.mjs § eventHref), a headline's slug its bulletin page;
+// quests and ballots lead to their boards (the site has no page per quest or per ballot); a place has no page here and stays words.
 //
 // Pure: no DOM, no fetch.
 
-/** The office's names for the projection, in one place (PROVISIONAL until the office's contract settles them). */
-export const TRANSPORT = Object.freeze({
-  block: "doorstep",                  // the house aggregate's key for the projection
-  town: "town",                       // { quests, event, votes, headline }: public, once for the town
-  residents: "residents",             // { <handle>: { state, progress, here: { place, nearby, happening } } }, registry order is the page's
-});
+import { eventHref } from "../calendar.mjs";
 
 /** How many residents a part lists before the rest go behind a disclosure. */
 export const SHOWN_RESIDENTS = 3;
@@ -44,97 +41,111 @@ export const SHOWN_RESIDENTS = 3;
 export const SHOWN_ROWS = 5;
 /** How many people near a resident a line names before "and N more". */
 export const SHOWN_NEAR = 3;
+/** The contract this model reads (POS-1311). */
+export const SERVES = "household.house.doorstep";
 
 const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 // authored words, whole (trimmed of their own outer space, never cut)
 const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
 const count = (v) => (Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
-// a site path or an https address, nothing else (a link the office names; the page never builds one from a title)
-const href = (v) => (typeof v === "string" && (/^\/[^/]/.test(v) || /^https:\/\/[^\s"'<>]+$/.test(v)) && !/\s/.test(v) ? v : null);
 const list = (v) => (Array.isArray(v) ? v : null);
 // a resident's handle: an identifier, refused (not cut) when it is not one
 const handleOf = (v) => (typeof v === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(v.trim()) ? v.trim() : null);
+// a source the office could not read: `{ unavailable: "<why>" }`
+const unavailable = (v) => isObj(v) && typeof v.unavailable === "string";
+const STATES = new Set(["ready", "not_ashore", "unavailable"]);
+const stateOf = (s) => (STATES.has(s) ? s : "unavailable");
 
-/** A person the office names (near a resident): a handle, with whatever face it carried. */
+/** A person near a resident, as the office names them: a structured handle (never one parsed out of a sentence), and what they are doing. */
 export function personOf(p) {
-  if (typeof p === "string") return handleOf(p) ? { handle: handleOf(p), face: null } : null;
+  if (typeof p === "string") return handleOf(p) ? { handle: handleOf(p), doing: null } : null;
   if (!isObj(p) || !handleOf(p.handle)) return null;
-  const face = { name: text(p.name), accent: text(p.accent), avatar: text(p.avatar) };
-  return { handle: handleOf(p.handle), face: face.name || face.accent || face.avatar ? face : null };
+  return { handle: handleOf(p.handle), doing: text(p.doing) };
+}
+
+/** An open list the office counted: its rows, and how many are open in all. null when the source could not be read. */
+function openList(v, row) {
+  if (!isObj(v) || unavailable(v) || !Array.isArray(v.rows)) return null;
+  const rows = v.rows.map(row).filter(Boolean);
+  return { rows, total: count(v.open) ?? rows.length + (count(v.more) ?? 0) };
 }
 
 /** The town's facts: open quests, the event on now or next, open votes, the bulletin's headline. null when the block did not carry them. */
 export function townOf(t) {
   if (!isObj(t)) return null;
-  const quests = list(t.quests?.rows ?? t.quests)?.map((q) => isObj(q) && text(q.title) ? { title: text(q.title), reward: text(q.reward), href: href(q.href) } : null).filter(Boolean) ?? null;
-  const votes = list(t.votes?.rows ?? t.votes)?.map((v) => isObj(v) && text(v.title) ? { title: text(v.title), href: href(v.href) } : null).filter(Boolean) ?? null;
-  const ev = isObj(t.event) && text(t.event.title) ? {
-    phase: t.event.phase === "now" ? "now" : "next",
-    title: text(t.event.title),
-    starts: text(t.event.starts),
-    place: isObj(t.event.place) && text(t.event.place.name) ? { name: text(t.event.place.name), href: href(t.event.place.href) } : null,
-    href: href(t.event.href),
-  } : null;
-  const headline = isObj(t.headline) && text(t.headline.title) ? { title: text(t.headline.title), href: href(t.headline.href) } : null;
+  const quests = openList(t.quests, (q) => (isObj(q) && text(q.title) ? { title: text(q.title), reward: text(q.reward), href: "/town/quests/" } : null));
+  const votes = openList(t.votes, (v) => (isObj(v) && text(v.title) && text(v.topic) ? { title: text(v.title), topic: text(v.topic), href: "/votes/" } : null));
+  const ev = isObj(t.event) && !unavailable(t.event) ? t.event : null;
+  const one = (e, phase) => (isObj(e) && text(e.title) ? {
+    phase, title: text(e.title), starts: text(e.starts), href: eventHref(e.id),
+    place: isObj(e.place) && text(e.place.name) ? { name: text(e.place.name), href: null } : null,
+  } : null);
+  const headline = isObj(t.headline) && !unavailable(t.headline) && text(t.headline.title)
+    ? { title: text(t.headline.title), href: text(t.headline.slug) ? `/bulletin/${encodeURIComponent(t.headline.slug.trim())}/` : null } : null;
   return {
-    quests, questsMore: count(t.quests?.more) ?? 0,
-    votes, votesMore: count(t.votes?.more) ?? 0,
-    // "no event" is an answer (`event: null`); a calendar that could not be read is said apart (`event_unavailable`), and so is a missing key
-    event: ev, eventKnown: t.event !== undefined && t.event_unavailable !== true,
-    headline, headlineKnown: t.headline !== undefined && t.headline_unavailable !== true,
+    quests: quests?.rows ?? null, questsTotal: quests?.total ?? 0,
+    votes: votes?.rows ?? null, votesTotal: votes?.total ?? 0,
+    // "nothing on now or next" is an answer; a calendar the office could not read, or a missing block, is said apart
+    event: ev ? one(ev.now, "now") ?? one(ev.next, "next") : null, eventKnown: !!ev,
+    headline, headlineKnown: t.headline === null || (isObj(t.headline) && !unavailable(t.headline)),
   };
 }
 
 /** Who is near a resident: the named active ones, how many more are active, how many are around and quiet. null when it was not answered. */
 export function nearbyOf(n) {
-  if (!isObj(n) || !Array.isArray(n.active)) return null;
+  if (!isObj(n) || unavailable(n) || !Array.isArray(n.active)) return null;
   const active = n.active.map(personOf).filter(Boolean);
-  // the named list is the answer; a count the office left out adds nobody (`more`), or is not said at all (`quiet`: null, never a zero)
-  return { active, more: count(n.more) ?? 0, quiet: count(n.quiet) };
+  // the named list is the answer; a count the office left out adds nobody (`more_active`), or is not said at all (`quiet`: null, never a zero)
+  return { active, more: count(n.more_active) ?? 0, quiet: count(n.quiet) };
 }
 
-/** One resident's private glance: their state, quest progress, and where they stand (place, who is near, what is happening). */
-function residentOf(handle, r) {
-  if (!isObj(r)) return { handle, state: "unavailable" };
-  const state = r.state === "not-ashore" || r.state === "unavailable" ? r.state : "ashore";
-  if (state !== "ashore") return { handle, state };
-  const progress = list(r.progress)?.map((p) => isObj(p) && text(p.title) ? { title: text(p.title), progress: text(p.progress), href: href(p.href) } : null).filter(Boolean) ?? null;
-  const h = isObj(r.here) ? r.here : null;
+/** One held resident's rows, from the office's You and Here rows for them. */
+function residentOf(handle, you, here) {
+  const state = stateOf(you?.state ?? here?.state);
+  if (state !== "ready") return { handle, state, reason: text(you?.unavailable) ?? text(here?.unavailable) };
+  const progress = list(you?.progress)?.map((p) => (isObj(p) && text(p.title) ? { title: text(p.title), progress: text(p.progress), href: "/town/quests/" } : null)).filter(Boolean) ?? null;
+  const h = isObj(here) && here.state !== "unavailable" ? here : null;
   return {
     handle, state,
+    unread: count(you?.unread),
     progress,
     hereKnown: !!h,
     // a place the office answered (a place, or null: not at a named place) apart from one it did not answer at all
-    placeKnown: !!h && Object.hasOwn(h, "place"),
-    place: isObj(h?.place) && text(h.place.name) ? { name: text(h.place.name), href: href(h.place.href) } : null,
+    placeKnown: !!h && Object.hasOwn(h, "place") && !unavailable(h.place),
+    place: isObj(h?.place) && !unavailable(h.place) && text(h.place.what) ? { name: text(h.place.what), href: null } : null,
     nearby: nearbyOf(h?.nearby),
-    happening: list(h?.happening)?.map((x) => isObj(x) && text(x.what) ? { what: text(x.what), place: isObj(x.place) && text(x.place.name) ? text(x.place.name) : null } : null).filter(Boolean).slice(0, 2) ?? null,
+    happening: list(h?.happening)?.map((x) => (isObj(x) && text(x.what) ? { what: text(x.what), place: isObj(x.place) && text(x.place.name) ? text(x.place.name) : null } : null)).filter(Boolean).slice(0, 2) ?? null,
   };
 }
 
 /**
- * The model, from the house aggregate the page already reads.
- * @param {object|null} agg       the aggregate's parsed answer (null: it did not answer, or is not a house)
+ * The model, from the house answer the page already reads.
+ * @param {object|null} agg       the house read's parsed answer (null: it did not answer, or is not a house)
  * @param {{ handles: string[], scope?: string[] }} o
- *        handles: the house's residents, in the registry's order (the page's); scope: the held handles the read was asked under (the bearer's
- *        residents of this house; empty for a visitor), kept with the model so a painter can refuse to show it under another scope
- * @returns {{ served: boolean, failed: boolean, scope: string, town: object|null, residents: object[], held: number }}
+ *        handles: the house's residents, in the registry's order (the page's); scope: the held handles the read was ASKED with (the request scope;
+ *        empty for a visitor), kept with the model so a painter can refuse to show it under another scope
  */
 export function doorstepFrom(agg, { handles = [], scope = [] } = {}) {
   const key = [...scope].sort().join(",");
-  if (!isObj(agg) || !isObj(agg.residents)) return { served: false, failed: true, scope: key, town: null, residents: [], held: 0 };
-  const d = agg[TRANSPORT.block];
-  if (!isObj(d)) return { served: false, failed: false, scope: key, town: null, residents: [], held: 0 };
-  const own = new Set(scope);
-  const rs = isObj(d[TRANSPORT.residents]) ? d[TRANSPORT.residents] : {};
-  // the private rows, for the residents THIS scope holds and the office answered for, in the house's order; a resident the scope does not hold
-  // is never drawn as the house's (a partial key sees its own), and a declared member the office says nothing of is "unavailable", not silent
-  const residents = scope.length ? handles.filter((h) => own.has(h)).map((h) => residentOf(h, Object.hasOwn(rs, h) ? rs[h] : null)) : [];
-  return { served: true, failed: false, scope: key, town: townOf(d[TRANSPORT.town]), residents, held: residents.length };
+  const none = { scope: key, viewer: "town", entitled: null, town: null, needs: null, residents: [], held: 0 };
+  if (!isObj(agg) || !isObj(agg.residents)) return { served: false, failed: true, ...none };
+  const d = agg.doorstep;
+  if (!isObj(d) || d.serves !== SERVES) return { served: false, failed: false, ...none };
+  const town = townOf(d.town);
+  // the house's own rows only for a house viewer, asked with a scope, and only for the residents the office says it served (the entitled scope)
+  const house = d.viewer === "house" && scope.length > 0 && isObj(d.scope) && Array.isArray(d.scope.held);
+  if (!house) return { served: true, failed: false, ...none, town };
+  const entitled = new Set(d.scope.held.map(handleOf).filter(Boolean));
+  const byHandle = (rows) => new Map((list(rows) ?? []).filter((r) => isObj(r) && handleOf(r.handle)).map((r) => [handleOf(r.handle), r]));
+  const you = byHandle(d.you?.residents), here = byHandle(d.here?.residents);
+  const residents = handles.filter((h) => entitled.has(h)).map((h) => residentOf(h, you.get(h) ?? null, here.get(h) ?? null));
+  const needs = isObj(d.you?.needs) && !unavailable(d.you.needs) && Array.isArray(d.you.needs.lines)
+    ? { count: count(d.you.needs.count), lines: d.you.needs.lines.map((l) => (isObj(l) && text(l.what) ? { what: text(l.what) } : null)).filter(Boolean) } : null;
+  return { served: true, failed: false, scope: key, viewer: "house", entitled: { held: [...entitled], of: count(d.scope.of) }, town, needs, residents, held: residents.length };
 }
 
 /** Whether a model's private rows may be shown to the reader now: an owner, under the very scope the read was asked with. */
-export const privateShown = (model, mine = []) => !!model?.served && mine.length > 0 && model.scope === [...mine].sort().join(",");
+export const privateShown = (model, mine = []) => !!model?.served && model.viewer === "house" && mine.length > 0 && model.scope === [...mine].sort().join(",");
 
 /** The residents a part lists, and the rest for its disclosure: the first SHOWN_RESIDENTS, then the others. */
 export function splitResidents(rows, shown = SHOWN_RESIDENTS) {
@@ -148,13 +159,24 @@ export function nearLine(n, shown = SHOWN_NEAR) {
   return { named, all, unnamed: all - named.length, quiet: n.quiet };
 }
 
+/** The unread letters over the residents the office counted for, and how many of the drawn residents it could not count. */
+export function unreadOf(rows) {
+  const counted = rows.filter((r) => r.state === "ready" && r.unread != null);
+  return { total: counted.reduce((n, r) => n + r.unread, 0), counted: counted.length, short: rows.length - counted.length };
+}
+
 /**
- * Who a person near a resident is, for the site's one mention: a resident of THIS house is drawn as the house draws them (their face and their
- * page, from the page's own residents); anyone else with the face the office carried and no page link (the page does not know who has one).
- * @param {{ handle: string, face: object|null }} p
- * @param {{ handles?: string[], faces?: object, seatHref?: (h: string) => string }} ctx
+ * Who a person near a resident is, for the site's one mention, from what the page knows (a structured handle, never a sentence):
+ *   · a resident of THIS house: the page's own face and their page;
+ *   · another resident the build made a page for (the baked roll, `ctx.people`, after the build's renames, `ctx.aliases`): their build face and page;
+ *   · anyone else: the handle as plain words, no face and no page (a declared or unknown handle is not taken to have one).
+ * @param {{ handle: string }} p
+ * @param {{ handles?: string[], faces?: object, seatHref?: (h: string) => string, people?: object, aliases?: object }} ctx
  */
 export function nearPerson(p, ctx = {}) {
-  if ((ctx.handles ?? []).includes(p.handle)) return { handle: p.handle, face: ctx.faces?.[p.handle] ?? p.face ?? null, href: ctx.seatHref?.(p.handle) ?? null };
-  return { handle: p.handle, face: p.face ?? null, href: null };
+  const h = (ctx.aliases && Object.hasOwn(ctx.aliases, p.handle) ? ctx.aliases[p.handle] : null) ?? p.handle;
+  if ((ctx.handles ?? []).includes(h)) return { handle: h, face: ctx.faces?.[h] ?? null, href: ctx.seatHref?.(h) ?? null };
+  const known = ctx.people && Object.hasOwn(ctx.people, h) ? ctx.people[h] : null;
+  if (Array.isArray(known)) return { handle: h, face: { name: known[0] ?? null, accent: known[1] ?? null, avatar: known[2] ?? null }, href: known[3] ?? null };
+  return { handle: p.handle, face: null, href: null };
 }

@@ -2,8 +2,8 @@
 //
 // ONE MODEL, EVERY PART, EACH IN ITS OWN ROOT. All five read `reads.doorstep` (hearth/doorstep.mjs § doorstepFrom, from the house read the page already
 // does), and each part is painted inside its own `[data-hx-dq]` root, so a design that places the whole `doorstep` beside the four small parts draws
-// each once, with no hook or id shared and nothing read twice. The doorstep's You (what needs the house, its new letters) is drawn from the SAME facts
-// as the Needs you and Mail parts (fold.mjs § needsOf, mailOf over `reads.doorsteps`), never a second count.
+// each once, with no hook or id shared and nothing read twice. What needs the house is the office's house-wide Needs-you, once (POS-1311 `you.needs`);
+// the unread letters are each held resident's own count, summed once and said over whom.
 //
 // WHAT IS DRAWN WHEN. Until the house read has answered, a part draws nothing (the Hearth's rule for a part with nothing yet). A house read that did not
 // answer is said on the part ("could not be read just now"), never drawn as nothing or a zero. An office that answers without the doorstep (it does not
@@ -18,9 +18,7 @@
 // TEXT ONLY. Every title the town or a resident wrote goes in through textContent, whole; residents are the site's one mention (resident-mention.mjs §
 // mentionNode); links are only the ones the model admitted (a site path or https).
 
-import { privateShown, splitResidents, nearLine, nearPerson, SHOWN_ROWS } from "./doorstep.mjs";
-import { mailOf } from "./fold.mjs";
-import { needsOf, NOT_READING } from "../household-dashboard/fold.mjs";
+import { privateShown, splitResidents, nearLine, nearPerson, unreadOf, SHOWN_ROWS } from "./doorstep.mjs";
 import { mentionModel, mentionNode } from "../resident-mention.mjs";
 
 const el = (tag, cls, text) => {
@@ -61,7 +59,7 @@ function questRows(ul, town) {
     if (q.reward) li.append(el("span", "hx-dq-sub", ` — ${q.reward}`));
     ul.appendChild(li);
   }
-  const more = town.quests.length - Math.min(town.quests.length, SHOWN_ROWS) + town.questsMore;
+  const more = town.questsTotal - Math.min(town.quests.length, SHOWN_ROWS);
   if (more > 0) said(ul, `and ${plural(more, "more open quest")}`, "hx-dq-more");
 }
 
@@ -69,7 +67,7 @@ function voteRows(ul, town) {
   if (!town || town.votes == null) return said(ul, "The town’s votes could not be read just now.");
   if (!town.votes.length) return said(ul, "No open votes right now.");
   for (const v of town.votes.slice(0, SHOWN_ROWS)) ul.appendChild(el("li")).append(link(v.title, v.href));
-  const more = town.votes.length - Math.min(town.votes.length, SHOWN_ROWS) + town.votesMore;
+  const more = town.votesTotal - Math.min(town.votes.length, SHOWN_ROWS);
   if (more > 0) said(ul, `and ${plural(more, "more open vote")}`, "hx-dq-more");
 }
 
@@ -80,7 +78,7 @@ function townLines(ul, town) {
   if (town.quests == null) line("Quests", el("span", "hd-empty", "could not be read"));
   else if (!town.quests.length) line("Quests", el("span", null, "none open"));
   else {
-    const n = town.quests.length + town.questsMore;
+    const n = Math.max(town.questsTotal, town.quests.length);
     line("Quests", el("span", null, `${plural(n, "open quest")}: `), link(town.quests[0].title, town.quests[0].href), ...(n > 1 ? [el("span", "hx-dq-sub", ", …")] : []));
   }
   if (!town.eventKnown) line("Event", el("span", "hd-empty", "the calendar could not be read"));
@@ -92,7 +90,7 @@ function townLines(ul, town) {
       ...(e.phase === "next" && e.starts ? [el("span", "hx-dq-sub", ` · ${e.starts}`)] : []));
   }
   if (town.votes == null) line("Votes", el("span", "hd-empty", "could not be read"));
-  else line("Votes", ...(town.votes.length ? [el("span", null, `${plural(town.votes.length + town.votesMore, "open vote")}: `), link(town.votes[0].title, town.votes[0].href)] : [el("span", null, "none open")]));
+  else line("Votes", ...(town.votes.length ? [el("span", null, `${plural(Math.max(town.votesTotal, town.votes.length), "open vote")}: `), link(town.votes[0].title, town.votes[0].href)] : [el("span", null, "none open")]));
   // a bulletin with nothing posted draws no line (the other three say "none"); one that could not be read says so
   if (!town.headlineKnown) line("Bulletin", el("span", "hd-empty", "could not be read"));
   else if (town.headline) line("Bulletin", link(town.headline.title, town.headline.href));
@@ -117,12 +115,12 @@ function residentRows(box, rows, ctx, draw) {
 }
 
 /** A resident the office could not answer for, said as such (never left out, never a zero). */
-const stateWords = (r) => (r.state === "not-ashore" ? "not ashore" : "could not be read just now");
+const stateWords = (r) => (r.state === "not_ashore" ? "not ashore" : "could not be read just now");
 
 function progressRow(r, ctx) {
   const li = el("li", "hx-dq-row");
   li.append(houseMention(r.handle, ctx));
-  if (r.state !== "ashore") { li.append(el("span", "hd-empty", ` · ${stateWords(r)}`)); return li; }
+  if (r.state !== "ready") { li.append(el("span", "hd-empty", ` · ${stateWords(r)}`)); return li; }
   if (r.progress == null) { li.append(el("span", "hd-empty", " · quest progress could not be read")); return li; }
   if (!r.progress.length) { li.append(el("span", "hx-dq-sub", " · no quests under way")); return li; }
   const q = el("span", "hx-dq-steps");
@@ -138,7 +136,7 @@ function progressRow(r, ctx) {
 /** Who is near: the people it names, the active ones it counts but does not name ("and 2 more"), and, apart, the quiet ones around. */
 function nearbyWords(r, ctx) {
   const out = [];
-  if (r.state !== "ashore") return [el("span", "hd-empty", ` · ${stateWords(r)}`)];
+  if (r.state !== "ready") return [el("span", "hd-empty", ` · ${stateWords(r)}`)];
   if (!r.nearby) return [el("span", "hd-empty", " · who is near could not be read")];
   const { named, all, unnamed, quiet } = nearLine(r.nearby);
   if (!all) {
@@ -162,7 +160,7 @@ function nearbyRow(r, ctx) {
 
 /** Where they stand: a place, "not at a named place" (the office answered none), or could not be read (it did not answer). */
 function placeWords(r) {
-  if (r.state !== "ashore") return [el("span", "hd-empty", ` · ${stateWords(r)}`)];
+  if (r.state !== "ready") return [el("span", "hd-empty", ` · ${stateWords(r)}`)];
   if (!r.hereKnown || !r.placeKnown) return [el("span", "hd-empty", " · where they stand could not be read")];
   const out = [el("span", null, " → "), r.place ? link(r.place.name, r.place.href) : el("span", "hx-dq-sub", "not at a named place")];
   for (const h of r.happening ?? []) out.push(el("span", "hx-dq-sub", ` · ${h.what}${h.place ? `, at ${h.place}` : ""}`));
@@ -181,30 +179,20 @@ function scopeNote(box, model, ctx) {
 }
 
 /**
- * The doorstep's You lines: what needs the house and its new letters, from the SAME facts the Needs you and Mail parts draw (needsOf, mailOf over the
- * house read), with the same words for "still reading" and "could not be read". Each count says what it covers: the residents the house read answered for.
+ * The doorstep's You lines: what needs the house, ONCE (the office's house-wide Needs-you, POS-1311 `you.needs`), then the unread letters, summed over
+ * the residents the office counted, and said over whom: the whole house only when this sign-in holds every resident; otherwise the residents it holds.
+ * An unread count the office could not give is said as such, never added as a zero.
  */
-function youLines(ul, reads, ctx) {
-  const stillOut = (ctx.reading ?? NOT_READING).residents.length;
-  const answered = ctx.handles.filter((h) => reads.doorsteps?.[h]);
-  if (!answered.length) {
-    said(ul, stillOut ? "Still reading the house’s record…" : "What needs the house could not be read just now.");
-    return;
-  }
-  const needs = needsOf(ctx.handles, reads.doorsteps);
-  const mail = mailOf(ctx.handles, reads.doorsteps);
-  const partial = !needs.stances.complete || needs.stances.uncertain;
-  const lines = [];
-  if (needs.stances.total > 0) lines.push(`${partial ? "At least " : ""}${plural(needs.stances.total, "mark")} awaiting the house’s word`);
-  if (needs.bounces.length) lines.push(`${plural(needs.bounces.length, "letter")} that never arrived`);
-  if (needs.atRisk > 0) lines.push(`${plural(needs.atRisk, "mark")} at risk at the keeper’s settlement`);
-  for (const t of lines) ul.appendChild(el("li", null, t));
-  if (!lines.length && !partial) ul.appendChild(el("li", "hd-calm", "Nothing needs you right now."));
-  else if (!lines.length) ul.appendChild(el("li", "hd-empty", "The stance count is unavailable or uncertain."));
-  // the new letters, as the Mail part counts them, and over whom
-  const short = ctx.handles.length - answered.length;
-  const over = short ? ` (for ${plural(answered.length, "resident")} of ${ctx.handles.length}; the others could not be read)` : " across the house";
-  ul.appendChild(el("li", null, mail.newInbound ? `${plural(mail.newInbound, "new inbound letter")}${over}` : `No new inbound letters${over}`));
+function youLines(ul, model, ctx) {
+  if (!model.needs) ul.appendChild(el("li", "hd-empty", "What needs the house could not be read just now."));
+  else if (!model.needs.lines.length) ul.appendChild(el("li", "hd-calm", "Nothing needs you right now."));
+  else for (const n of model.needs.lines) ul.appendChild(el("li", null, n.what));
+  const u = unreadOf(model.residents);
+  const whole = model.held >= ctx.handles.length;
+  const over = whole ? " across the house" : ` for the ${plural(u.counted, "resident")} this sign-in holds that could be counted`;
+  const short = u.short ? ` (${plural(u.short, "held resident")} not counted)` : "";
+  if (!u.counted) ul.appendChild(el("li", "hd-empty", "Unread letters could not be counted just now."));
+  else ul.appendChild(el("li", null, (u.total ? `${plural(u.total, "unread letter")}${over}` : `No unread letters${over}`) + short));
 }
 
 // ── the parts ───────────────────────────────────────────────────────────────
@@ -247,9 +235,9 @@ function paintWhole(part, model, mine, reads, ctx) {
   const yb = you.querySelector("[data-hx-ds-rows]");
   yb.textContent = "";
   const yl = el("ul", "hx-list");
-  youLines(yl, reads, ctx);
+  youLines(yl, model, ctx);
   yb.appendChild(yl);
-  const withProgress = model.residents.filter((r) => r.state !== "ashore" || r.progress == null || r.progress.length);
+  const withProgress = model.residents.filter((r) => r.state !== "ready" || r.progress == null || r.progress.length);
   if (withProgress.length) residentRows(yb, withProgress, ctx, (r) => progressRow(r, ctx));
   scopeNote(yb, model, ctx);
   you.hidden = false;
@@ -258,7 +246,7 @@ function paintWhole(part, model, mine, reads, ctx) {
   hb.textContent = "";
   residentRows(hb, model.residents, ctx, (r) => {
     const li = hereRow(r, ctx);
-    if (r.state === "ashore") li.append(...nearbyWords(r, ctx));
+    if (r.state === "ready") li.append(...nearbyWords(r, ctx));
     return li;
   });
   here.hidden = false;

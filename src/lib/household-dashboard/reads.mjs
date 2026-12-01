@@ -43,6 +43,10 @@ async function getJSON(url, token) {
 
 /** The one aggregate read's URL: the house by its canonical key (the registry's slug, never the page's display name), whole. */
 export const houseUrl = (api, key) => `${api}/household?read=house&household=${encodeURIComponent(key)}&full=true`;
+// THE DOORSTEP OPT-IN (UI-59 over the office's POS-1311): `&doorstep=true` adds the house's doorstep projection to this same answer; without it the
+// answer is unchanged. Asked only by a page whose drawn design places a doorstep part (stage.mjs § wantsDoorstep): the old dashboard and every other
+// design read exactly what they read before.
+export const doorstepUrl = (api, key) => houseUrl(api, key) + "&doorstep=true";
 
 /**
  * The house aggregate, projected into the per-resident maps the page folds (fold.mjs reads `reads.doorsteps?.[h]`, `outboxes`, `quests`).
@@ -92,7 +96,8 @@ export function projectHouse(handles, agg) {
 
 /**
  * @param {string[]} handles   the house's residents
- * @param {{ key?: string|null, token?: string|null, mine?: string[], onProgress?: ((snapshot: object) => void)|null }} opts
+ * @param {{ key?: string|null, token?: string|null, mine?: string[], onProgress?: ((snapshot: object) => void)|null, doorstep?: boolean }} opts
+ *        doorstep: ask the one house read for the house's doorstep projection too (POS-1311's `&doorstep=true`); false keeps the read as it was
  *        key: the house's CANONICAL key (the registry's slug; Hearth's data-hearth-key), distinct from the page's display slug. With none,
  *        the aggregate cannot be asked and the house reads as did-not-answer: there is no per-resident fallback.
  *        token: the reader's bearer, sent only on the ONE aggregate and only when the reader's own sign-in holds a resident of this house
@@ -101,7 +106,7 @@ export function projectHouse(handles, agg) {
  * @returns {Promise<{ doorsteps, outboxes, quests, walkers, conversations, calendar, doorstep, pending, waiting }>}
  *          the finished answer: `pending` and `waiting` are empty; `doorstep` is the house's doorstep model (hearth/doorstep.mjs)
  */
-export async function readHouse(handles, { key = null, token = null, mine = [], onProgress = null } = {}) {
+export async function readHouse(handles, { key = null, token = null, mine = [], onProgress = null, doorstep = false } = {}) {
   const api = officeOrigin();
   // `doorstep` is null until the aggregate settles (a painter reads `pending` for "still reading")
   const state = { doorsteps: {}, outboxes: {}, quests: {}, walkers: null, conversations: null, calendar: null, doorstep: null };
@@ -126,7 +131,7 @@ export async function readHouse(handles, { key = null, token = null, mine = [], 
   // THE ONE HOUSE READ. The bearer rides it only for a reader whose sign-in holds one of this house's residents; for everyone else it is the
   // public aggregate, which the office answers without any owner-only segment.
   const house = async () => {
-    const agg = key ? await getJSON(houseUrl(api, key), token && mine.length ? token : null) : null;
+    const agg = key ? await getJSON((doorstep ? doorstepUrl : houseUrl)(api, key), token && mine.length ? token : null) : null;
     Object.assign(state, projectHouse(handles, agg));
     // THE HOUSE'S DOORSTEP (UI-55), from this same answer: no read of its own. It keeps the scope it was asked under (the held handles the bearer
     // rode for, none for a visitor), so its private rows are never painted under another reader's (hearth/doorstep.mjs § privateShown).

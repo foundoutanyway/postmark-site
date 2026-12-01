@@ -163,11 +163,13 @@ test("the stage reads with the reader's bearer only when the sign-in holds a res
   const stage = read("src/lib/hearth/stage.mjs");
   // until 2026-11-10 this asserted the call ended at `mine: own }` (the stage awaited the whole read); it carries `onProgress` now (POS-984, test/household-reads-progress.test.mjs),
   // and the house's canonical `key` since CORE-113 (the one aggregate read asks by it, never by the display slug)
-  assert.match(stage, /readHouse\(handles, \{\s*key, token: own\.length \? token\(\) : null, mine: own,\s*onProgress: /);
+  // and the doorstep opt-in since UI-59 (POS-1311's `&doorstep=true`, only while the drawn design places a doorstep part)
+  assert.match(stage, /readHouse\(handles, \{\s*key, token: own\.length \? token\(\) : null, mine: own, doorstep: askDoorstep,\s*onProgress: /);
   assert.match(stage, /const key = root\.dataset\.hearthKey \|\| slug;/, "the key is the registry's, as the saved choice is read and PATCHed under it");
   assert.match(stage, /const mine = \(\) => \(token\(\) \? held\(\)\.filter\(\(h\) => handles\.includes\(h\)\) : \[\]\)/);
   const reads = read("src/lib/household-dashboard/reads.mjs");
-  assert.match(reads, /getJSON\(houseUrl\(api, key\), token && mine\.length \? token : null\)/);
+  // the one house read, with the doorstep opt-in (UI-59 over POS-1311) on the same URL and the same bearer rule
+  assert.match(reads, /getJSON\(\(doorstep \? doorstepUrl : houseUrl\)\(api, key\), token && mine\.length \? token : null\)/);
   assert.equal((reads.match(/getJSON\([^)]*token/g) ?? []).length, 1, "the bearer is handed to exactly one read");
   assert.ok(!/authorization|Bearer/i.test(reads.slice(reads.indexOf("export async function readHearthExtras"))), "the Hearth's own extra reads are public and carry no bearer");
 });
