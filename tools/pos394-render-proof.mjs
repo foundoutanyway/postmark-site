@@ -116,6 +116,12 @@ export const SOURCES = Object.freeze([
   "src/components/resident/AddressCardFace.astro", "src/styles/resident-page.css", "src/lib/resident-fields.mjs",
   // CORE-188 (2026-11-26): a draft's pieces are typed into where they stand, one DraftSlot each (the resident page draws no draft)
   "src/components/resident/DraftSlot.astro",
+  // UI-59: the Hearth's doorstep parts (stage.mjs and paint.mjs import their model and painter), and the site's one resident mention with the build's
+  // roll that names the people near a resident (Hearth.astro imports the roll and its stylesheet)
+  "src/lib/hearth/doorstep.mjs", "src/lib/hearth/paint-doorstep.mjs", "src/lib/calendar.mjs",
+  "src/lib/resident-mention.mjs", "src/lib/resident-mentions.mjs", "src/lib/resident-mention-roll.mjs", "src/lib/resident-link.mjs", "src/styles/resident-mention.css",
+  // UI-59 FIX 2: the event and notice page sets Hearth.astro bakes, so a doorstep link leads only to a page the build made
+  "src/lib/bulletin-notice.mjs", "src/lib/bulletin-cards.mjs",
   "town/components/Household.astro", "town/pages/households/[slug].astro", "town/pages/residents/[handle].astro",
 ]);
 
@@ -206,10 +212,14 @@ const DATA = {
   "households.json": { schema_version: 1, households: { "brass-hollow": { human: SENTINEL, since: "2026-08-01", residents: HOUSE.residents } } },
   "residents.json": MEMBERS,
   "media.json": {},
+  "renames.json": {},       // UI-59: the build's renames, for the mention roll (resident-mentions.mjs); none, invented
   // POS-984: the Hearth draws the household page from a registered design and the bulletin; one invented default entry, an empty bulletin
   "hearths.json": [{ id: "default", title: "Invented default", author: "pos394", line: "An invented entry for the POS-394 render proof.", html: "<hearth-house></hearth-house><hearth-residents></hearth-residents>", css: "" }],
   "hearth-setup.json": { source: "HEARTH-SETUP.md", bytes: 0, sha256: null, text: null },   // POS-1021: the setup prompt box draws nothing without the town's doc
   "bulletin.json": [],
+  // UI-59 FIX 2: the calendar and the lasting event list, for the Hearth's event page set; invented, empty, in the office's shapes
+  "calendar.json": { as_of: null, now: [], coming: [], ended: [], total: 0 },
+  "events.json": { as_of: null, past: { events: [], next: null, note: null, read: "absent" }, evidence: {} },
   "renditions.json": [],
   "letters.json": [],
   // Household.astro lists a resident's projects (POS-855); an invented, empty record
