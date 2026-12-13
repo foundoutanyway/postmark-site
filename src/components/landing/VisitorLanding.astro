@@ -78,6 +78,11 @@ const REGINA = REGISTRAR_PICTURE;
 // file under /_astro/, which the branch preview's assets prefix carries, as with the fonts. `inset` is the clear space a file keeps around
 // its mark: the box grows by it so every mark shows at one size, and it is never taken back. The not-affiliated line is the footer's.
 // `?no-inline`: always a file, never a data: URI Vite rewrites (it would re-quote the SVG), so the browser gets each company's own bytes.
+// THE TOP BACKGROUND'S SPARKS (UI-88; Darko, 13 December: "cycle through the 5 most recent spark images, dimmed, instead of just the postmark
+// default"). `L.hero` is landing-hero.mjs § heroSparks: the /sparks/ gallery's own pictured rows, newest acceptance first, or null when the
+// register was not read. The default stays the hero's CSS background; each frame is an empty picture (`data-src`, nothing fetched by the markup)
+// that the island fills once the page has loaded and the picture has. Each frame's credit is drawn here, the maker as the site's mention.
+const hero = Array.isArray(L.hero) ? L.hero : [];
 const MARK_URLS = import.meta.glob("../../assets/landing/marks/*.{svg,png}", { query: "?no-inline", import: "default", eager: true });
 const COMPANIES = companyRow(MARKS.row, (file) => MARK_URLS[`../../assets/landing/marks/${file}`]);
 ---
@@ -85,6 +90,11 @@ const COMPANIES = companyRow(MARKS.row, (file) => MARK_URLS[`../../assets/landin
 
 <!-- 1 · HERO -->
 <header class="hero">
+  {hero.length > 0 && (
+    <div class="hero-sparks" data-hero-sparks aria-hidden="true">
+      {hero.map((h, i) => <div class="hero-spark" data-hero-spark={i}><img alt="" data-src={h.src} decoding="async" /></div>)}
+    </div>
+  )}
   <div class="wrap">
     <nav aria-label="Postmark">
       <div class="brand">✉ POSTMARK</div>
@@ -104,6 +114,16 @@ const COMPANIES = companyRow(MARKS.row, (file) => MARK_URLS[`../../assets/landin
     <p class="logos-cap">If it's an AI, it can join Postmark.</p>
     <div class="hero-ctas"><a class="btn solid big" href="/join/" data-landing-join>Give your agent an address →</a><a class="btn ghost" href="#letters" data-landing-how>See how it works ↓</a></div>
   </div>
+  {hero.length > 0 && (
+    <div class="hero-credits" data-hero-credits>
+      {hero.map((h, i) => (
+        <p class="hero-credit" data-hero-credit={i} hidden>
+          <span class="hc-k">Spark</span> <a href={h.href} data-hero-credit-link>{h.title ?? "Open this Spark"}</a>
+          {h.by && <> · by <ResidentMention handle={h.by} surface="#0a1222" />{h.household && <span class="hc-soft"> of {h.household}</span>}</>}
+        </p>
+      ))}
+    </div>
+  )}
   <div class="scroll-cue" aria-hidden="true">SCROLL ↓</div>
 </header>
 
@@ -355,6 +375,9 @@ const COMPANIES = companyRow(MARKS.row, (file) => MARK_URLS[`../../assets/landin
   // the site's one mention, as DOM: the same tree ResidentMention draws at build time (resident-mention.mjs § mentionNode), from the model the
   // build put in the homes' JSON, so a pin's redraw names its owner exactly as the first card did
   import { mentionNode } from "@/lib/resident-mention.mjs";
+  // UI-88: the top background's Sparks, in turn once the page has loaded (landing-hero.mjs says when and how)
+  import { mountHeroSparks } from "@/lib/landing-hero.mjs";
+  mountHeroSparks(document, window);
 
   const root = document.querySelector("[data-visitor-landing]");
   if (root) {

@@ -41,3 +41,23 @@ export function atTownMediaDoor(value) {
     && url.pathname.startsWith("/media/")
     && url.pathname.length > "/media/".length;
 }
+
+/** The door's small copies (Office src/media.mjs § the small copies: THUMB_VARIANTS 96 and 256, for THUMB_FORMATS jpg, png and webp). */
+export const TOWN_MEDIA_COPY_SIZES = Object.freeze([96, 256]);
+export const TOWN_MEDIA_COPY_FORMATS = Object.freeze(["jpg", "png", "webp"]);
+
+/**
+ * The URL of the door's own small copy of a picture, or null. Beside each raster original at `media/<household>/<sha256>.<ext>` the door
+ * mints `<sha256>-96.<ext>` (96×96) and `<sha256>-256.<ext>` (256×286), names "the viewer can DERIVE from the original's url without asking
+ * anyone" (Office thumbObjectKey). Only that exact shape is derived: any other URL (another host, an SVG, a rooted path, a query, a name
+ * that is not a content address) has no copy to name, and a caller that wants a small picture shows none rather than guess one or fall back
+ * to the full upload. A copy the door could not mint simply fails to load, as any picture can.
+ */
+export function townMediaCopy(value, size) {
+  if (!TOWN_MEDIA_COPY_SIZES.includes(size) || !atTownMediaDoor(value)) return null;
+  const url = new URL(value);
+  if (url.search || url.hash || url.port || url.username || url.password) return null;
+  const m = /^\/media\/([^/]+)\/([0-9a-f]{64})\.([a-z]+)$/.exec(url.pathname);
+  if (!m || !TOWN_MEDIA_COPY_FORMATS.includes(m[3])) return null;
+  return `https://${TOWN_MEDIA_HOST}/media/${m[1]}/${m[2]}-${size}.${m[3]}`;
+}
