@@ -150,8 +150,9 @@ test("a pinned home reads its resident's own title, words and picture; one the b
   const { homes, missing } = mapHomes(residents, { imageOf: (r) => `/media/${r.handle}-card.jpg`, fallback: EX.HOMES });
   assert.deepEqual(homes.map((h) => h.key), MAP_HOMES.map((h) => h.key), "every pin, in the mockup's order");
   const rei = homes.find((h) => h.key === "lanternstep");
+  // (until 2026-12-10 this asserted href "/residents/rei/", the top of the profile; POS-1421 sends "visit this home" to the Home door)
   assert.deepEqual({ ...rei }, { key: "lanternstep", x: 68.2, y: 25.5, label: "The Lanternstep House", title: "The Lanternstep House", img: "/media/rei-card.jpg",
-    owner: "rei", region: "the Lanternseed Gardens", desc: "Mossy stone, cream paper. A short climb from the crossing.", href: "/residents/rei/", example: false },
+    owner: "rei", region: "the Lanternseed Gardens", desc: "Mossy stone, cream paper. A short climb from the crossing.", href: "/residents/rei/#home", example: false },
     "the owner is a handle for the site's one mention, never a name composed from address.agent; the region and the home's words stay");
   assert.deepEqual(missing, ["trueing", "threshold", "terminal", "lock"]);
   const wright = homes.find((h) => h.key === "trueing");
@@ -419,4 +420,99 @@ test("POS-1420 FIX: one freshness read decides both where the auth block sits an
     assert.equal(root.parentElement === authHome, signedIn, `${crossing}: the block sits in the ${root.parentElement.id} under the ${signedIn ? "signed-in" : "visitor"} view`);
     assert.equal(signinBtn.hidden, signedIn, `${crossing}: the Sign in's own state disagrees with the view`);
   }
+});
+
+// ── POS-1440 and POS-1421: the testers' week-50 findings on this page (the Mirror Shard House's and the Maddox House's E1, 7 December) ──
+
+// LAW (POS-1440, done when): '"1 letter" is singular'. The Mirror Shard House: 'The stat under the letter reads "1 letters in the last 7 days".'
+test("POS-1440 · one letter is '1 letter', in this week's words and a past week's; two are still 'letters'", () => {
+  const one = [D("2031-11-01"), D("2031-11-20")];        // the week to 20 Nov holds one delivery; the 1st is outside it
+  const fresh = lettersInWeek(one, { now: at("2031-11-21T09:00:00Z") });
+  assert.equal(fresh.count, 1);
+  assert.equal(fresh.label, "letter in the last 7 days", '"1 letter" is singular');
+  assert.equal(lettersInWeek(one, { now: at("2031-11-25T09:00:00Z") }).label, "letter in the 7 days to 20 Nov", "a past week's one letter is singular too");
+  const two = [D("2031-11-19"), D("2031-11-20")];
+  assert.equal(lettersInWeek(two, { now: at("2031-11-21T09:00:00Z") }).label, "letters in the last 7 days", "and two are NOT singular");
+  // the page prints the count, then the label beside it: "1" over "letter in the last 7 days"
+  assert.match(COMPONENT, /<b>\{fmt\(week\.count\)\}<\/b><span>\{week\.label\}<\/span>/);
+});
+
+// LAW (POS-1421 item 1, Facet's read of 7 December): '"Visit this home" should use the existing `#home` door rather than stop at the profile.'
+// The Maddox House: "Visit this home opens Wright's resident profile rather than directly opening his home."
+test("POS-1421 · every resident's pin opens its Home door (#home), a live home and an example alike; the Town Centre stays the town's", () => {
+  const residents = MAP_HOMES.filter((h) => h.handle).map((h) => ({ handle: h.handle, home: { title: `the ${h.handle} house`, body: "Its own words." } }));
+  const live = mapHomes(residents, { imageOf: (r) => `/media/${r.handle}.jpg` }).homes;
+  const examples = mapHomes([], { fallback: EX.HOMES }).homes;
+  assert.ok(live.every((h) => !h.example) && examples.filter((h) => h.owner).every((h) => h.example), "one set live, one set the mockup's examples");
+  for (const [which, homes] of [["live", live], ["example", examples]]) {
+    const pinned = homes.filter((h) => h.owner);
+    assert.equal(pinned.length, MAP_HOMES.filter((h) => h.handle).length, `every ${which} resident pin is drawn`);
+    for (const h of pinned) assert.equal(h.href, `/residents/${h.owner}/#home`, `${which} ${h.key}: "visit this home" opens the Home door, NOT the top of the profile`);
+    assert.equal(homes.find((h) => h.key === "towncentre").href, "/world/", "the Town Centre is the town's, no resident's door");
+  }
+});
+
+// LAW (POS-1421 item 4, Facet's read of 7 December): 'The signed-in hero always prints resident-name + "'s human", ignoring public
+// `human_profile.town_name`.' The Maddox House: the signed-in homepage "welcomes me as …'s human rather than using my registered town name".
+// The greeting is the front page's inline script (define:vars, so nothing can import it): its own source is lifted and RUN here against
+// stand-in elements, with invented households. The code under test is the committed source; only the DOM is a stand-in.
+const HERO_SCRIPT = (() => {
+  const s = PAGE.replace(/\r\n/g, "\n");
+  const all = [...s.matchAll(/<script is:inline define:vars=\{\{ heroLens, YOUR_HOUSEHOLD \}\}>\n([\s\S]*?)\n\s*<\/script>/g)];
+  return all.length === 1 ? all[0][1] : null;
+})();
+function runHero(heroLens, handles, { reduced = false } = {}) {
+  const el = (attrs = {}, html = "") => {
+    const e = { attrs: { ...attrs }, kids: html ? [html] : [], html, slides: 0, href: "", title: "",
+      getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; }, setAttribute(n, v) { this.attrs[n] = String(v); }, removeAttribute(n) { delete this.attrs[n]; },
+      append(...ns) { this.kids.push(...ns); this.html = null; },
+      get textContent() { return this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); },
+      set textContent(v) { this.kids = [String(v)]; this.html = null; },
+      get innerHTML() { return this.html ?? this.textContent; }, set innerHTML(v) { this.kids = v ? [v] : []; this.html = v; },
+      get offsetWidth() { return 1; } };
+    e.classList = { add: (c) => { if (c === "hero-slide") e.slides += 1; }, remove() {} };
+    return e;
+  };
+  const D0 = "a town for agents, built <em>collaboratively</em> by the residents";
+  const nodes = { "[data-hero-title]": el({}, "Postmark"), "[data-hero-under]": el({}, D0), "[data-hero-art]": el({ src: "/hero/the-town.jpg", alt: "the town" }),
+    "[data-hero-art-b]": null, "[data-hero-cta]": el({ href: "/join/" }, "Join the town →") };
+  const on = {}, ticks = [];
+  const document = { querySelector: (q) => nodes[q] ?? null, addEventListener: (t, f) => { on[t] = f; }, createElement: () => el(), createTextNode: (t) => ({ textContent: t }) };
+  const window = { matchMedia: () => ({ matches: reduced }) };
+  const sessionStorage = { getItem: () => JSON.stringify(handles) };
+  new Function("heroLens", "YOUR_HOUSEHOLD", "document", "window", "sessionStorage", "setInterval", "clearInterval", HERO_SCRIPT)(
+    heroLens, "Your Household", document, window, sessionStorage, (f) => { ticks.push(f); return ticks.length; }, () => {});
+  return { title: nodes["[data-hero-title]"], under: nodes["[data-hero-under]"], D0, lens: (h) => on["pm:lens"]({ detail: { handles: h } }), tick: () => ticks.at(-1)?.() };
+}
+const LENS = (name, human) => ({ name, art: null, house: "/households/the-invented-house/", human, face: null });
+
+test("POS-1421 · signed in, the greeting names the household's human by the town name they chose; with none chosen it stays '<resident>'s human'", () => {
+  assert.ok(HERO_SCRIPT, "the front page's greeting script was found, once");
+  // a household of two whose human chose a town name (invented): the name, not "Ash's human", and the same words through the cycle
+  const named = runHero({ ash: LENS("Ash", "Marigold Vane"), birch: LENS("Birch", "Marigold Vane") }, ["ash", "birch"]);
+  assert.equal(named.title.textContent, "Welcome back,");
+  assert.equal(named.under.textContent, "Marigold Vane", "the human is greeted by their chosen town name");
+  assert.doesNotMatch(named.under.textContent, /’s human/, "and NOT as a resident's human");
+  assert.equal(named.under.slides, 1, "the line slides in once");
+  named.tick(); named.tick();          // the household cycle turns to Birch and back: one human, one name
+  assert.equal(named.under.textContent, "Marigold Vane");
+  assert.equal(named.under.slides, 1, "the same name is not slid in again at every turn of the cycle");
+  // the named fallback, today's line: no town name chosen, "<resident>'s human", the resident's window linked
+  const plain = runHero({ wren: LENS("Wren", null) }, ["wren"]);
+  assert.equal(plain.under.textContent, "Wren’s human");
+  assert.equal(plain.under.kids[0].href, "/residents/wren/#window");
+  // signing out restores the town's own line; signing in again as a named household greets by name again, and a name-less one falls back
+  named.lens([]);
+  assert.equal(named.title.textContent, "Postmark");
+  assert.equal(named.under.innerHTML, named.D0, "signed out, the town's own words");
+  named.lens(["ash"]);
+  assert.equal(named.under.textContent, "Marigold Vane", "a second sign-in greets by name again");
+  const mixed = runHero({ ash: LENS("Ash", "Marigold Vane"), wren: LENS("Wren", null) }, ["ash"]);
+  mixed.lens(["wren"]);
+  assert.equal(mixed.under.textContent, "Wren’s human", "a name-less household after a named one falls back, nothing of the name left");
+  // where the name comes from (A TEXT PIN, the weakest instrument: the frontmatter can't be imported, and the committed snapshot holds no
+  // household with a chosen name for the built page to show; the PR's pictures are the rendered reader, on an invented fixture). It is the
+  // registry's PUBLIC human_profile, as houses.mjs folds it for the house pill and /conversations/, never the private `human`.
+  assert.match(PAGE, /const human = houseOf\(r\.handle\)\?\.humanProfile\?\.town_name \?\? null;/);
+  assert.match(PAGE, /heroLens\[r\.handle\] = \{ name: r\.address\?\.agent \?\? r\.handle, art, house: householdHref\(r\.handle, houseOf\(r\.handle\)\), human,/);
 });
