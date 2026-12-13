@@ -8,8 +8,8 @@
 // two ways in (the event's page and its gallery); outside the window, or with no readable event, nothing on the board and no gap.
 //
 // Every event here is INVENTED (`fixture-host/invented-album`): it exercises the rule, and it is never the production target, Rei's
-// confirmed `rei/a-little-light-at-years-end`, which only the production-config test names. The built-page check reads dist-town
-// when it is there.
+// event as the Office minted it, `rei/a-little-light-at-year-s-end` (UI-80), which only the production tests name, as a literal. The
+// built-page check reads dist-town when it is there.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -90,13 +90,35 @@ test("the book never guesses: no id, a malformed id, an event the build didn't r
   for (const title of [undefined, null, "", "   ", 7]) assert.equal(yearEndAlbum(cal({ ...EVENT, title }), NONE, IN, CFG), null, `title ${JSON.stringify(title)}`);
 });
 
-test("THE PRODUCTION BOOK names Rei's confirmed event, and only that event the build reads opens it", () => {
-  assert.equal(YEAR_END_ALBUM.id, "rei/a-little-light-at-years-end", "the id Rei confirmed (CORE-173, Wright 2026-11-24 01:36Z), never another");
+// UI-80 (Rei, 13 December 2026: "Town minted `rei/a-little-light-at-year-s-end`, not our planned `rei/a-little-light-at-years-end` … I
+// recommend using its actual ID for the corkboard and walk"). Until UI-80 this asserted the planned id, which the Office never minted.
+// MINTED is a literal, not YEAR_END_ALBUM.id, so the cases below hold the constant to the event the Office carries; its window is the
+// one the Office posted (read back at GET /api/calendar, 2026-12-13T04:10Z).
+const MINTED = "rei/a-little-light-at-year-s-end";
+const PLANNED = "rei/a-little-light-at-years-end";
+const REIS = { id: MINTED, title: "A Little Light at Year's End", host: "rei", doors_open: "2026-12-13T05:00:00.000Z",
+  starts: "2026-12-13T05:00:00.000Z", ends: "2027-01-07T04:59:00.000Z", cancelled: false };
+const IN_REIS = Date.parse("2026-12-20T12:00:00Z");
+
+test("THE PRODUCTION BOOK names Rei's event as the Office minted it, and only that event the build reads opens it", () => {
+  assert.equal(YEAR_END_ALBUM.id, MINTED, "the id the Office minted (UI-80), never the planned one");
   assert.ok(Object.isFrozen(YEAR_END_ALBUM));
   assert.equal(yearEndAlbum(cal(EVENT), NONE, IN), null, "an invented event is not the production one");
-  assert.equal(yearEndAlbum(cal(), NONE, IN), null, "until the Office carries Rei's event, no book");
-  const reis = { ...EVENT, id: YEAR_END_ALBUM.id };
-  assert.equal(yearEndAlbum(cal(reis), NONE, IN)?.href, "/events/rei/a-little-light-at-years-end/", "read, inside its window: its page");
+  assert.equal(yearEndAlbum(cal(), NONE, IN_REIS), null, "until the Office carries Rei's event, no book");
+});
+
+test("UI-80: the minted event, inside its posted window, opens the production book to its page and its gallery; the planned id opens nothing", () => {
+  assert.deepEqual(yearEndAlbum(cal(REIS), NONE, IN_REIS), {
+    id: MINTED, title: "A Little Light at Year's End",
+    href: "/events/rei/a-little-light-at-year-s-end/", gallery: "/events/rei/a-little-light-at-year-s-end/#gallery",
+    until: Date.parse(REIS.ends), art: ["albumtable"],
+  }, "the production book, from the event the Office minted");
+  assert.equal(yearEndAlbum(cal({ ...REIS, id: PLANNED }), NONE, IN_REIS), null, "an event under the planned id is another event: no book, no alias");
+  assert.equal(yearEndAlbum(cal({ ...REIS, cancelled: true }), NONE, IN_REIS), null, "cancelled");
+  assert.equal(yearEndAlbum(cal(REIS), NONE, Date.parse(REIS.starts) - 1), null, "before its posted start");
+  assert.ok(yearEndAlbum(cal(REIS), NONE, Date.parse(REIS.starts)), "as its posted start comes");
+  assert.equal(yearEndAlbum(cal(REIS), NONE, Date.parse(REIS.ends)), null, "at its posted end");
+  assert.equal(yearEndAlbum(cal(REIS), NONE, Date.parse("2027-01-07T04:58:59.999Z"))?.until, Date.parse(REIS.ends), "its last moment, guarded to its end");
 });
 
 test("a page built inside the window and read after the event's end drops the book itself", () => {
