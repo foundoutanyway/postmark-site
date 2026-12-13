@@ -19,7 +19,8 @@
 //              when the reader changes the setting with the page open.
 //   PAUSE      a small Pause/Resume button beside the credit (Darko: "Small Pause/Resume"): a pause lasts until Resume is pressed, whatever the
 //              reader's focus or pointer does, and no late load turns the picture past it. Holding (focus in the credit, the pointer over it) and
-//              the pause are three separate conditions; the picture waits while any one holds. Under reduced motion there is nothing to pause:
+//              the pause are three separate conditions; the picture waits while any one holds. The button itself is no part of the credit's
+//              hold: pressing Resume (which focuses it) resumes at once, with focus left on it. Under reduced motion there is nothing to pause:
 //              the button is not shown, and Resume can never turn a picture the reader's setting keeps still.
 //   CREDIT     each picture's credit (its Spark's title, linking to the Spark's page, and its maker as the site's ResidentMention, as the Spark's
 //              own page names its maker: no raw household id) is drawn by
@@ -191,9 +192,9 @@ export function mountHeroSparks(doc, win) {
   // the first frame's lazy picture is never laid out for them and nothing else is asked for; signing in or out on the page stops or begins the turn
   const signedIn = () => doc.documentElement.hasAttribute("data-lens");
   let rot = null, on = -1;
-  // THREE separate conditions keep the picture (and its credit): the reader's focus is in the credit, their pointer is over it, or they pressed
-  // Pause. One going never clears another: a pointer leaving does not turn the picture away from a link that still has focus, focus leaving
-  // does not undo a pause, and only Resume ends a pause.
+  // THREE separate conditions keep the picture (and its credit): the reader's focus is on the shown credit, their pointer is over it, or they
+  // pressed Pause. One going never clears another: a pointer leaving does not turn the picture away from a link that still has focus, focus
+  // leaving does not undo a pause, and only Resume ends a pause.
   let focused = false, pointed = false, paused = false;
   const apply = () => rot?.hold(focused || pointed || paused);
   // the button: shown only while a picture is on, there is another to turn to, and the reader's setting allows motion; its words say what it does
@@ -214,10 +215,15 @@ export function mountHeroSparks(doc, win) {
     box.dataset.on = String(i);
     paint();
   };
-  const onFocusIn = () => { focused = true; apply(); };
-  const onFocusOut = (e) => { if (!creditBox?.contains(e.relatedTarget)) { focused = false; apply(); } }; // focus moving within the credit keeps it
-  const onPointerEnter = () => { pointed = true; apply(); };
-  const onPointerLeave = () => { pointed = false; apply(); };
+  // what a turn would hide is the shown CREDIT (its title link, the maker's mention), so only focus or the pointer there holds the picture. The
+  // Pause/Resume button stays put whatever the turn does: its own focus or hover is not a hold, or Resume, which a click or a tap focuses,
+  // would be held by itself. Each event says where focus or the pointer now is (focusin/pointerover: its target; focusout/pointerout: where
+  // it went), so moving between the credit's links keeps the hold, and moving from a link to the button lets it go.
+  const inCredit = (el) => !!el && !!creditBox?.contains(el) && !pauseBtn?.contains(el);
+  const onFocusIn = (e) => { focused = inCredit(e.target); apply(); };
+  const onFocusOut = (e) => { focused = inCredit(e.relatedTarget); apply(); };
+  const onPointerOver = (e) => { pointed = inCredit(e.target); apply(); };
+  const onPointerOut = (e) => { pointed = inCredit(e.relatedTarget); apply(); };
   const onPause = () => { paused = !paused; apply(); paint(); };
   const onSetting = () => paint();
   const begin = () => {
@@ -240,8 +246,8 @@ export function mountHeroSparks(doc, win) {
   if (creditBox) {
     creditBox.addEventListener("focusin", onFocusIn);
     creditBox.addEventListener("focusout", onFocusOut);
-    creditBox.addEventListener("pointerenter", onPointerEnter);
-    creditBox.addEventListener("pointerleave", onPointerLeave);
+    creditBox.addEventListener("pointerover", onPointerOver);
+    creditBox.addEventListener("pointerout", onPointerOut);
   }
   pauseBtn?.addEventListener("click", onPause);
   win.addEventListener("pagehide", () => { end(); lens?.disconnect(); });

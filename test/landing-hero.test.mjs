@@ -315,9 +315,12 @@ function page({ n = 3, signedIn = false, ready = "complete", reduced = false } =
   const frames = imgs.map((img) => Object.assign(el(), { querySelector: () => img }));
   const credits = Array.from({ length: n }, () => el({ hidden: true }));
   const box = Object.assign(el(), { querySelectorAll: () => frames });
-  const creditBox = Object.assign(el(), { contains: (x) => x?.inCredit === true }); // an element the test marks `inCredit` is inside the credit
+  // the credit box's real parts: the shown credit's title link and the maker's mention (the credit a turn would hide), and the Pause/Resume button
   const word = el({ textContent: "Pause" }), icon = el({ textContent: "❚❚" });
   const pauseBtn = n > 1 ? Object.assign(el({ hidden: true, attrs: { "aria-label": "Pause the Spark pictures" } }), { querySelector: (s) => ({ "[data-hero-pause-word]": word, "[data-hero-pause-icon]": icon })[s] ?? null, word }) : null;
+  if (pauseBtn) pauseBtn.contains = (x) => x === pauseBtn;
+  const link = { name: "the credit's title link" }, mention = { name: "the maker's mention" };
+  const creditBox = Object.assign(el(), { contains: (x) => x === link || x === mention || (!!pauseBtn && x === pauseBtn) });
   const attrs = new Set(signedIn ? ["data-lens"] : []);
   const doc = { readyState: ready, documentElement: { hasAttribute: (a) => attrs.has(a) },
     querySelector: (s) => ({ "[data-hero-sparks]": box, "[data-hero-credits]": creditBox, "[data-hero-pause]": pauseBtn })[s] ?? null,
@@ -334,7 +337,16 @@ function page({ n = 3, signedIn = false, ready = "complete", reduced = false } =
     fire: (t, e = {}) => [...(winLs[t] ?? [])].forEach((f) => f(e)),
     MutationObserver: class { constructor(f) { this.f = f; observer = this; } observe() { this.on = true; } disconnect() { this.on = false; } },
   };
-  return { c, m, imgs, frames, credits, creditBox, pauseBtn, doc, win, probes, attrs, observer: () => observer, winLs, firstLoads, firstFails };
+  // the browser's own event order, with real targets: focus moving fires focusout (target: where it was, relatedTarget: where it goes) then
+  // focusin (target: where it now is), each only where the box contains its target, as bubbling would; the pointer the same with pointerout/over.
+  // A mouse click or tap on the button moves the pointer there, FOCUSES the button (Chromium does), then clicks; Enter or Space clicks the
+  // focused button. `null` is anywhere outside the credit box.
+  let focusAt = null, pointerAt = null;
+  const focusTo = (to) => { const from = focusAt; focusAt = to; if (creditBox.contains(from)) creditBox.fire("focusout", { target: from, relatedTarget: to }); if (creditBox.contains(to)) creditBox.fire("focusin", { target: to, relatedTarget: from }); };
+  const pointerTo = (to) => { const from = pointerAt; pointerAt = to; if (creditBox.contains(from)) creditBox.fire("pointerout", { target: from, relatedTarget: to }); if (creditBox.contains(to)) creditBox.fire("pointerover", { target: to, relatedTarget: from }); };
+  const mouseClickButton = () => { pointerTo(pauseBtn); focusTo(pauseBtn); pauseBtn.fire("click"); };
+  const keyPressButton = () => { assert.equal(focusAt, pauseBtn, "a key press reaches the button only while it has focus"); pauseBtn.fire("click"); };
+  return { c, m, imgs, frames, credits, creditBox, pauseBtn, link, mention, doc, win, probes, attrs, observer: () => observer, winLs, firstLoads, firstFails, focusTo, pointerTo, mouseClickButton, keyPressButton };
 }
 const onOf = (p) => p.frames.findIndex((f) => f.classList.contains("on"));
 const usableNow = async (p) => { p.doc.readyState = "complete"; p.win.fire("load"); await settle(); };
@@ -387,33 +399,66 @@ test("UI-88 · PAUSE: a real button beside the credit; a pause outlasts focus an
   assert.equal(p.pauseBtn.hidden, false, "a picture is on and another may follow: the button");
   assert.equal(p.pauseBtn.getAttribute("aria-label"), "Pause the Spark pictures");
   assert.equal(p.pauseBtn.word.textContent, "Pause");
-  // a keyboard press: focus arrives on the button (inside the credit box), then its click
-  p.creditBox.fire("focusin"); p.pauseBtn.fire("click");
+  // the KEYBOARD: focus arrives on the button (Tab), Enter clicks it
+  p.focusTo(p.pauseBtn); p.keyPressButton();
   assert.equal(p.pauseBtn.getAttribute("aria-label"), "Resume the Spark pictures", "its name says what it will do now");
   assert.equal(p.pauseBtn.word.textContent, "Resume");
   assert.equal(p.pauseBtn.dataset.paused, "true");
-  p.creditBox.fire("focusout", { relatedTarget: null }); p.creditBox.fire("pointerenter"); p.creditBox.fire("pointerleave");
-  // the second picture loads LATE, after the pause
+  // focus moves on out of the box; the pointer crosses the credit and leaves; the second picture loads LATE, after the pause
+  p.focusTo(null); p.pointerTo(p.link); p.pointerTo(null);
   p.probes[0].onload(); await settle();
   await p.c.tick(HERO_HOLD_MS * 4);
   assert.equal(onOf(p), 0, "paused: focus and pointer gone and a picture loaded since, and still the same picture");
   assert.equal(p.credits[0].hidden, false);
-  // Resume, by pointer this time: the pointer is still over the button, so it holds until it leaves
-  p.creditBox.fire("pointerenter"); p.pauseBtn.fire("click");
+  // Facet's counterexample: Resume by MOUSE (the pointer moves onto the button, the click focuses it), then the pointer leaves. Focus STAYS
+  // on the button, and no other click is made anywhere: the picture that was waiting must come on
+  p.mouseClickButton();
   assert.equal(p.pauseBtn.word.textContent, "Pause");
-  assert.equal(onOf(p), 0, "resumed, but the pointer is still over the credit: held");
-  p.creditBox.fire("pointerleave");
-  assert.equal(onOf(p), 1, "the pointer gone too: the waiting picture comes on");
+  assert.equal(onOf(p), 1, "Resume resumes at once: the button's own focus and hover are no hold");
+  p.pointerTo(null);
   await settle(); // the third is asked for while the second shows
-  // a pause pressed while the pointer is over it, then the pointer leaves: still paused
-  p.creditBox.fire("pointerenter"); p.pauseBtn.fire("click"); p.creditBox.fire("pointerleave");
   p.probes[1].onload(); await settle();
-  await p.c.tick(HERO_HOLD_MS * 3);
-  assert.equal(onOf(p), 1, "paused again: the pointer leaving does not end it");
-  p.pauseBtn.fire("click");
-  assert.equal(onOf(p), 2, "Resume: the picture that was waiting comes on at once");
   await p.c.tick(HERO_HOLD_MS);
-  assert.equal(onOf(p), 0, "and the turn goes on from there");
+  assert.equal(onOf(p), 2, "and the turn goes on with focus still on the button, without a click elsewhere");
+  // Pause by mouse, the pointer leaves, a late load: still paused (focus on the button is not what keeps it; the pause is)
+  p.mouseClickButton(); p.pointerTo(null);
+  await settle(); p.probes[2]?.onload(); await settle();
+  await p.c.tick(HERO_HOLD_MS * 3);
+  assert.equal(onOf(p), 2, "paused: the pointer leaving does not end it");
+  // KEYBOARD Resume while focus STAYS on the button (the mouse click left it there): Space, and the turn comes on its own
+  p.keyPressButton();
+  assert.equal(p.pauseBtn.word.textContent, "Pause");
+  assert.equal(onOf(p), 0, "Resume with the key, focus still on the button: the waiting picture comes on at once");
+  await p.c.tick(HERO_HOLD_MS);
+  assert.equal(onOf(p), 1, "and the turn goes on");
+});
+
+test("UI-88 · the shown credit still holds the picture by focus or pointer; the button does not; moving between them hands over exactly", async () => {
+  const ready = async () => { const p = page({ n: 2 }); mountHeroSparks(p.doc, p.win); await settle(); await p.firstLoads(); p.probes[0].onload(); await settle(); return p; };
+  // past one due turn and short of a second (two pictures would turn there and back in two)
+  const dueTurn = async (p) => { const before = onOf(p); await p.c.tick(HERO_HOLD_MS + HERO_HOLD_MS / 2); return onOf(p) !== before; };
+  {
+    const p = await ready(); // focus on the credit's link holds; Tab on to the button lets it go (the button is not the credit)
+    p.focusTo(p.link);
+    assert.equal(await dueTurn(p), false, "focus on the credit's link: held");
+    p.focusTo(p.pauseBtn);
+    assert.equal(onOf(p), 1, "focus moved from the link to the button: the credit no longer holds, the waiting turn comes");
+  }
+  {
+    const p = await ready(); // focus on the button alone never holds
+    p.focusTo(p.pauseBtn);
+    assert.equal(await dueTurn(p), true, "focus resting on the button: the pictures still turn");
+    p.focusTo(p.link);
+    assert.equal(await dueTurn(p), false, "focus moved from the button to the credit's link: held");
+  }
+  {
+    const p = await ready(); // the pointer over the credit holds; over the button it does not
+    p.pointerTo(p.link);
+    assert.equal(await dueTurn(p), false, "the pointer over the credit: held");
+    p.pointerTo(p.pauseBtn);
+    assert.equal(onOf(p), 1, "the pointer moved onto the button: let go");
+    assert.equal(await dueTurn(p), true, "and the pointer resting on the button does not hold");
+  }
 });
 
 test("UI-88 · PAUSE and reduced motion: no button while the setting keeps the picture still, and Resume can never turn it", async () => {
@@ -425,7 +470,7 @@ test("UI-88 · PAUSE and reduced motion: no button while the setting keeps the p
   assert.equal(p.probes.length, 0, "and no other picture is asked for");
   p.m.set(false); await settle();
   assert.equal(p.pauseBtn.hidden, false, "motion allowed, with the page open: the button");
-  p.pauseBtn.fire("click");
+  p.mouseClickButton(); p.pointerTo(null);
   assert.equal(p.pauseBtn.dataset.paused, "true");
   p.m.set(true); await settle();
   assert.equal(p.pauseBtn.hidden, true, "reduced again: the button goes");
@@ -444,29 +489,28 @@ test("UI-88 · the page: focus and pointer hold the credit TOGETHER: let go only
   const ready = async () => { const p = page({ n: 2 }); mountHeroSparks(p.doc, p.win); await settle(); await p.firstLoads(); p.probes[0].onload(); await settle(); return p; };
   const on = (p) => p.frames.findIndex((f) => f.classList.contains("on"));
   const dueTurn = async (p) => { const before = on(p); await p.c.tick(HERO_HOLD_MS * 2); return on(p) !== before; };
-  const inside = { inCredit: true };
   {
-    const p = await ready(); // focus, then pointer, then the POINTER leaves: focus is still on the link
-    p.creditBox.fire("focusin"); p.creditBox.fire("pointerenter"); p.creditBox.fire("pointerleave");
+    const p = await ready(); // focus on the link, then the pointer over the credit, then the POINTER leaves: focus is still on the link
+    p.focusTo(p.link); p.pointerTo(p.link); p.pointerTo(null);
     assert.equal(await dueTurn(p), false, "the pointer left but the link still has focus: held");
     assert.equal(p.credits[0].hidden, false, "the focused credit stays shown");
-    p.creditBox.fire("focusout", { relatedTarget: null });
+    p.focusTo(null);
     assert.equal(on(p), 1, "both gone: the waiting turn comes");
   }
   {
-    const p = await ready(); // pointer, then focus, then FOCUS leaves: the pointer is still over it
-    p.creditBox.fire("pointerenter"); p.creditBox.fire("focusin"); p.creditBox.fire("focusout", { relatedTarget: null });
+    const p = await ready(); // the pointer over the credit, then focus on the link, then FOCUS leaves: the pointer is still over it
+    p.pointerTo(p.mention); p.focusTo(p.link); p.focusTo(null);
     assert.equal(await dueTurn(p), false, "focus left but the pointer is still over the credit: held");
-    p.creditBox.fire("pointerleave");
+    p.pointerTo(null);
     assert.equal(on(p), 1, "both gone: the waiting turn comes");
   }
   {
     const p = await ready(); // focus moving from one link to another inside the credit (the title to the maker's mention) keeps it
-    p.creditBox.fire("focusin"); p.creditBox.fire("focusout", { relatedTarget: inside }); p.creditBox.fire("focusin");
+    p.focusTo(p.link); p.focusTo(p.mention);
     assert.equal(await dueTurn(p), false, "focus moved within the credit: held");
-    p.creditBox.fire("focusout", { relatedTarget: inside });
-    assert.equal(await dueTurn(p), false, "a focusout toward an element inside the credit is not leaving it");
-    p.creditBox.fire("focusout", { relatedTarget: null });
+    p.focusTo(p.link);
+    assert.equal(await dueTurn(p), false, "and back: still held");
+    p.focusTo(null);
     assert.equal(on(p), 1, "focus left the credit: the waiting turn comes");
   }
 });
