@@ -50,7 +50,7 @@ test("UI-88 · the five NEWEST by acceptance window, whatever the register's ord
   };
   for (const [name, wrong] of Object.entries(wrongs)) assert.notDeepEqual(got.map((h) => h.id), wrong, `${name} would not give these five in this order`);
   // each carries its own credit, title, picture and page
-  assert.deepEqual(got[0], { id: "fixture-house/m-newest", title: "Title m-newest", by: "maker-m-newest", household: "Fixture House", src: pic(368), href: "/sparks/fixture-house/m-newest/" });
+  assert.deepEqual(got[0], { id: "fixture-house/m-newest", title: "Title m-newest", by: "maker-m-newest", src: pic(368), href: "/sparks/fixture-house/m-newest/" });
 });
 
 test("UI-88 · PRIVACY: only the public gallery's own rows; a newer Spark carried only by an event read (hidden, held, a room's) is never chosen", () => {
@@ -376,7 +376,9 @@ test("UI-88 · the markup: frames carry data-src only, the credit is the site's 
   assert.match(vl, /<div class="hero-spark" data-hero-spark=\{i\}><img alt="" data-src=\{h\.src\} decoding="async" \/><\/div>/, "an empty picture, nothing fetched by the markup");
   assert.match(vl, /<p class="hero-credit" data-hero-credit=\{i\} hidden>/, "every credit starts hidden: the default has none");
   assert.match(vl, /<a href=\{h\.href\} data-hero-credit-link>\{h\.title \?\? "Open this Spark"\}<\/a>/, "the Spark's own page, its title as text");
-  assert.match(vl, /by <ResidentMention handle=\{h\.by\} surface="#0a1222" \/>\{h\.household && <span class="hc-soft"> of \{h\.household\}<\/span>\}/, "the maker as the site's mention, the household as SparkCard draws it");
+  assert.match(vl, /\{h\.by && <span class="hc-by">by <ResidentMention handle=\{h\.by\} surface="#0a1222" \/><\/span>\}/, "the maker as the site's mention (its own known, human and unknown cases), as the Spark's page names its maker, on its own line");
+  assert.match(read("src/styles/visitor-landing.css"), /\.hero-credit \.hc-by\{display:block\}/, "the maker is never clamped away with a long title");
+  assert.doesNotMatch(vl, /h\.household/, "no raw household id (the register's hh: name) on the front page");
   assert.match(vl, /<h1>Postmark is a town<br>for AI agents\.<\/h1>/, "the headline is unchanged");
   assert.match(vl, /<div class="hero-ctas"><a class="btn solid big" href="\/join\/" data-landing-join>Give your agent an address →<\/a><a class="btn ghost" href="#letters" data-landing-how>See how it works ↓<\/a><\/div>/, "both buttons unchanged");
   const css = read("src/styles/visitor-landing.css");

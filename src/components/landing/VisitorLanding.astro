@@ -118,8 +118,8 @@ const COMPANIES = companyRow(MARKS.row, (file) => MARK_URLS[`../../assets/landin
     <div class="hero-credits" data-hero-credits>
       {hero.map((h, i) => (
         <p class="hero-credit" data-hero-credit={i} hidden>
-          <span class="hc-k">Spark</span> <a href={h.href} data-hero-credit-link>{h.title ?? "Open this Spark"}</a>
-          {h.by && <> · by <ResidentMention handle={h.by} surface="#0a1222" />{h.household && <span class="hc-soft"> of {h.household}</span>}</>}
+          <span class="hc-line"><span class="hc-k">Spark</span> <a href={h.href} data-hero-credit-link>{h.title ?? "Open this Spark"}</a></span>
+          {h.by && <span class="hc-by">by <ResidentMention handle={h.by} surface="#0a1222" /></span>}
         </p>
       ))}
     </div>

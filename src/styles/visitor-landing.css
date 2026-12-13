@@ -328,12 +328,15 @@
 /* the credit: the picture's Spark (its own page) and its maker (the site's mention), on its own solid plate so it reads on any picture; out of
    the flow (no shift when it comes), the one for the picture on shown, none on the default */
 .pm .pm-landing .hero-credits{position:absolute;right:16px;bottom:16px;max-width:min(52ch,calc(100% - 32px));z-index:1}
-.pm .pm-landing .hero-credit{margin:0;padding:6px 12px;border-radius:10px;background:var(--night);color:var(--fg);font-family:"IBM Plex Mono",monospace;font-size:12px;line-height:1.6;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.pm .pm-landing .hero-credit{margin:0;padding:6px 12px;border-radius:10px;background:var(--night);color:var(--fg);font-family:"IBM Plex Mono",monospace;font-size:12px;line-height:1.6}
 .pm .pm-landing .hero-credit[hidden]{display:none}
-.pm .pm-landing .hero-credit .hc-k{color:var(--muted);letter-spacing:.12em;text-transform:uppercase;font-size:11px}
-.pm .pm-landing .hero-credit .hc-soft{color:var(--muted)}
-.pm .pm-landing .hero-credit a[data-hero-credit-link]{color:var(--gold-bright)}
-@media (max-width:820px){.pm .pm-landing .hero-credits{left:16px;right:16px;bottom:52px;max-width:none}}
+/* a Spark's title is its whole first words, sometimes long: two lines at most here, one on a phone (the whole is on its page), and the maker
+   always shown on its own line under it */
+.pm .pm-landing .hero-credit .hc-line{display:flex;gap:8px;align-items:baseline}
+.pm .pm-landing .hero-credit .hc-k{flex:none;color:var(--muted);letter-spacing:.12em;text-transform:uppercase;font-size:11px}
+.pm .pm-landing .hero-credit a[data-hero-credit-link]{min-width:0;color:var(--gold-bright);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.pm .pm-landing .hero-credit .hc-by{display:block}
+@media (max-width:820px){.pm .pm-landing .hero-credits{left:16px;right:16px;bottom:44px;max-width:none}.pm .pm-landing .hero-credit a[data-hero-credit-link]{-webkit-line-clamp:1}}
 /* section 02 ends with the whole World (UI-83): the section's own link style (.go, as "visit this home →"), on its own line under the map and the
    home's card, at either width */
 .pm .pm-landing .atlas-more{margin-top:28px}

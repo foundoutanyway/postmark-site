@@ -16,7 +16,8 @@
 //              one before is showing. One usable picture: no timer at all.
 //   MOTION     a slow crossfade (the CSS, HERO_FADE_MS) every HERO_HOLD_MS. Reduced motion: one loaded picture, no fade, no timer, followed live
 //              when the reader changes the setting with the page open.
-//   CREDIT     each picture's credit (its Spark's title, linking to the Spark's page, and its maker as the site's ResidentMention) is drawn by
+//   CREDIT     each picture's credit (its Spark's title, linking to the Spark's page, and its maker as the site's ResidentMention, as the Spark's
+//              own page names its maker: no raw household id) is drawn by
 //              the build; this module only says which one is on. The default has none.
 //
 // Pure: no JSON imports. `heroSparks` runs at build (town/pages/index.astro); `heroRotation` is the timing, with its clock, loader and media
@@ -37,7 +38,7 @@ const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
  *   gallery    sparks.mjs galleryEntries(...) — `{ registerOk, entries }`, the /sparks/ grid's own rows
  *   pictureOf  calendar.mjs pictureOf — the picture the gallery draws, or null; the hero shows that very URL
  *   hrefOf     sparks.mjs sparkHref — the Spark's own page
- * Each: `{ id, title, by, household, src, href }`. The same picture twice is shown once (the newer Spark keeps it).
+ * Each: `{ id, title, by, src, href }`. The same picture twice is shown once (the newer Spark keeps it).
  */
 export function heroSparks(gallery, { pictureOf, hrefOf, n = HERO_SPARKS } = {}) {
   if (!gallery?.registerOk || !Array.isArray(gallery.entries)) return null;
@@ -55,7 +56,7 @@ export function heroSparks(gallery, { pictureOf, hrefOf, n = HERO_SPARKS } = {})
   for (const { s, src } of rows) {
     if (seen.has(src)) continue;
     seen.add(src);
-    out.push({ id: s.id, title: text(s.body), by: text(s.credit?.by), household: text(s.credit?.household), src, href: hrefOf(s.id) });
+    out.push({ id: s.id, title: text(s.body), by: text(s.credit?.by), src, href: hrefOf(s.id) });
     if (out.length === n) break;
   }
   return out;
