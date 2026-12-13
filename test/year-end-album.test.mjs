@@ -180,7 +180,11 @@ test("PIN UI-90: the whole book is the way in: the title's link is stretched ove
   const stretch = rule(".album-title::after");
   assert.match(stretch, /content:\s*""/, "the title's link carries a layer");
   assert.match(stretch, /position:\s*absolute/);
-  assert.match(stretch, /inset:\s*0\b/, "the layer fills its containing box, the book");
+  const inset = /inset:\s*([^;]+);/.exec(stretch)?.[1].trim().split(/\s+/) ?? [];
+  assert.equal(inset.length, 4, "the layer names all four edges");
+  const [top, right, bottom, left] = inset.map((v) => Number.parseFloat(v));
+  assert.ok(top === 0 && left === 0 && right <= 0 && bottom <= 0,
+    `the layer fills its containing box, the book, and reaches out only to the pages beside and below the cover (inset ${inset.join(" ")})`);
   const layer = Number(/z-index:\s*(\d+)/.exec(stretch)?.[1]);
   assert.ok(layer >= 1, "the layer lies over the snapshot and the cloth, which are positioned");
   assert.match(rule(".piece"), /position:\s*relative/, "the book (a .piece) is the positioned box the layer fills");

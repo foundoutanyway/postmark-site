@@ -1274,8 +1274,10 @@ const views = JSON.stringify({
     /* UI-90: the whole book is the way in. The title's link is stretched over the book (its ::after fills the album, the nearest
        positioned box), so a click or tap anywhere on the cover, the snapshot or the cloth opens the event's page, with the link's
        pointer; the foot's link sits above that layer and still opens the gallery, and the clip lets a click through. The keyboard
-       still meets one link for the book, and its ring is drawn round the whole book, as the other pieces' are. */
-    .album-title::after { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: 6px 9px 9px 6px; }
+       still meets one link for the book, and its ring is drawn round the whole book, as the other pieces' are. The layer reaches
+       past the cover to the pages that show: -9px to the fore-edge (the album's paper box-shadows, 10px less their 1px spread) and
+       -0.5em to the foot (.album-pages hangs 0.55em of the album's 18px below it; the title's em is 1.2rem, so 0.5em here is the same). */
+    .album-title::after { content: ""; position: absolute; inset: 0 -9px -0.5em 0; z-index: 1; border-radius: 6px 9px 9px 6px; }
     .album-title:hover, .album-foot:hover { color: var(--pm-paper); }
     .album-title:focus-visible { outline: none; }
     .album-title:focus-visible::after { outline: 2px solid var(--pm-gold); outline-offset: 4px; }
