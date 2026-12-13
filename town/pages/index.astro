@@ -46,7 +46,6 @@ import { houseDirectory } from "@/lib/households-directory.mjs";
 import { eventHref, pictureOf as sparkPictureOf } from "@/lib/calendar.mjs";
 import { galleryEntries, sparkHref } from "@/lib/sparks.mjs";
 import { heroSparks } from "@/lib/landing-hero.mjs";
-import { townMediaCopy } from "@/lib/media-door.mjs";
 import { lettersInWeek, ledgerLines, featuredLetter, upcomingEvents, landingSparks, mapHomes } from "@/lib/visitor-landing.mjs";
 import { HOMES as EXAMPLE_HOMES } from "@/lib/visitor-landing-examples.mjs";
 
@@ -163,7 +162,7 @@ const landing = {
   eventsAsOf: calendar?.as_of ?? null,
   sparks: landingSparks(sparksData, { pictureOf: sparkPictureOf }).map((s) => ({ ...s, href: sparkHref(s.id) ?? "/sparks/" })),
   // UI-88: the top background's pictures, the /sparks/ gallery's own rows (galleryEntries), newest acceptance first; null (register unread) keeps the default
-  hero: heroSparks(galleryEntries(calendar, eventsData, sparksData), { pictureOf: sparkPictureOf, copyOf: townMediaCopy, hrefOf: sparkHref }),
+  hero: heroSparks(galleryEntries(calendar, eventsData, sparksData), { pictureOf: sparkPictureOf, hrefOf: sparkHref }),
   homes: mapHomes(residents, { imageOf: (r) => cardImageOf(r, media, homePictureOf), fallback: EXAMPLE_HOMES }).homes,
 };
 

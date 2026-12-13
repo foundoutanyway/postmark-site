@@ -8,9 +8,9 @@
 //              (the mark's locked window), highest first; within one window the register's own order. A Spark whose window is not served has no
 //              known recency and is not counted among the newest. Never slug order, never the authored experience time.
 //   NONE       an unread register is UNAVAILABLE, not empty: null, and the hero keeps the Postmark default. Fewer than five: those there are.
-//   SIZE       the media door's own small copy (`-256`, 256×286), derived from the picture's URL exactly as the door names it (media-door.mjs §
-//              townMediaCopy); the door has no larger copy, and the full upload is never fetched for the hero (Facet's answer, 13 December: B).
-//              A picture the door mints no copy for (another host, an SVG, a rooted path) is not a candidate.
+//   SIZE       the gallery's own picture URL, as the gallery draws it (Facet's choice C, 13 December). The media door mints no copy larger
+//              than 256×286 (Office src/media.mjs THUMB_VARIANTS), and the pictures the five newest hang are uploads already 1024 to 1600 px
+//              wide; what the hero spends instead is WHEN it fetches (below): never before the page has loaded, never two at once.
 //   WHEN       the default is the hero's own CSS background and stays until a Spark picture has LOADED; a picture that fails is skipped, never
 //              faded to. Nothing is asked for before the page has loaded, and then one picture at a time: the first, then each next one while the
 //              one before is showing. One usable picture: no timer at all.
@@ -32,25 +32,19 @@ export const HERO_FADE_MS = 2400;
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
 
-/** The size of the door's copy the hero shows (media-door.mjs § townMediaCopy): 256×286, softened under the dim (Facet, 13 December: B). */
-export const HERO_COPY = 256;
-
 /**
  * The hero's pictures, newest acceptance first, or null when the public register was not read (keep the default).
  *   gallery    sparks.mjs galleryEntries(...) — `{ registerOk, entries }`, the /sparks/ grid's own rows
- *   pictureOf  calendar.mjs pictureOf — the picture the gallery draws, or null
- *   copyOf     media-door.mjs townMediaCopy — the door's small copy of that picture, or null: a picture with no derivable copy is not a hero
- *              candidate (no guessed variant, never the full upload)
+ *   pictureOf  calendar.mjs pictureOf — the picture the gallery draws, or null; the hero shows that very URL
  *   hrefOf     sparks.mjs sparkHref — the Spark's own page
- * Each: `{ id, title, by, household, src, href }`, `src` the copy. The same picture twice is shown once (the newer Spark keeps it).
+ * Each: `{ id, title, by, household, src, href }`. The same picture twice is shown once (the newer Spark keeps it).
  */
-export function heroSparks(gallery, { pictureOf, copyOf, hrefOf, n = HERO_SPARKS } = {}) {
+export function heroSparks(gallery, { pictureOf, hrefOf, n = HERO_SPARKS } = {}) {
   if (!gallery?.registerOk || !Array.isArray(gallery.entries)) return null;
   const rows = [];
   gallery.entries.forEach((e, order) => {
     const s = e?.spark;
-    const pic = isObj(s) ? pictureOf(s) : null;
-    const src = pic ? copyOf(pic.src, HERO_COPY) : null;
+    const src = isObj(s) ? pictureOf(s)?.src ?? null : null;
     const win = s?.accepted_window;
     if (!src || typeof win !== "number" || !Number.isFinite(win)) return;
     rows.push({ s, src, win, order });

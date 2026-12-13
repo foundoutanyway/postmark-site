@@ -13,18 +13,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { pictureOf } from "../src/lib/calendar.mjs";
 import { galleryEntries, sparkHref } from "../src/lib/sparks.mjs";
-import { townMediaCopy } from "../src/lib/media-door.mjs";
-import { HERO_COPY, HERO_SPARKS, HERO_HOLD_MS, heroSparks, heroRotation, mountHeroSparks } from "../src/lib/landing-hero.mjs";
+import { HERO_SPARKS, HERO_HOLD_MS, heroSparks, heroRotation, mountHeroSparks } from "../src/lib/landing-hero.mjs";
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
-// an invented picture at the town's media door, in the door's own shape (media/<household>/<sha256>.<ext>), and the -256 copy the door mints beside it
+// an invented picture at the town's media door, in the door's own shape (media/<household>/<sha256>.<ext>)
 const sha = (n) => String(n).padStart(64, "0");
 const pic = (n, ext = "jpg") => `https://media.postmark.town/media/fixture-house/${sha(n)}.${ext}`;
-const copy = (n, ext = "jpg") => `https://media.postmark.town/media/fixture-house/${sha(n)}-256.${ext}`;
 // one register Spark: `w` its acceptance window; slug, title and experience time chosen to sort the OTHER way
 const S = (slug, w, extra = {}) => ({ id: `fixture-house/${slug}`, credit: { by: `maker-${slug}`, household: "Fixture House" }, body: `Title ${slug}`, accepted: true,
   ...(w === undefined ? {} : { accepted_window: w }), picture: pic(w ?? 0), experienced_at: `2026-0${(w ?? 1) % 9 + 1}-01T00:00:00Z`, ...extra });
-const choose = (sparksData, calendar = null, events = null) => heroSparks(galleryEntries(calendar, events, sparksData), { pictureOf, copyOf: townMediaCopy, hrefOf: sparkHref });
+const choose = (sparksData, calendar = null, events = null) => heroSparks(galleryEntries(calendar, events, sparksData), { pictureOf, hrefOf: sparkHref });
 const ok = (sparks) => ({ read: "ok", note: null, count: sparks.length, sparks });
 
 // an event read that carries Sparks the register does not (the gallery's union detail coverage): the calendar's one ended event, and its one-event
@@ -52,7 +50,7 @@ test("UI-88 · the five NEWEST by acceptance window, whatever the register's ord
   };
   for (const [name, wrong] of Object.entries(wrongs)) assert.notDeepEqual(got.map((h) => h.id), wrong, `${name} would not give these five in this order`);
   // each carries its own credit, title, picture and page
-  assert.deepEqual(got[0], { id: "fixture-house/m-newest", title: "Title m-newest", by: "maker-m-newest", household: "Fixture House", src: copy(368), href: "/sparks/fixture-house/m-newest/" });
+  assert.deepEqual(got[0], { id: "fixture-house/m-newest", title: "Title m-newest", by: "maker-m-newest", household: "Fixture House", src: pic(368), href: "/sparks/fixture-house/m-newest/" });
 });
 
 test("UI-88 · PRIVACY: only the public gallery's own rows; a newer Spark carried only by an event read (hidden, held, a room's) is never chosen", () => {
@@ -67,7 +65,7 @@ test("UI-88 · PRIVACY: only the public gallery's own rows; a newer Spark carrie
   assert.deepEqual(got.map((h) => h.id.split("/")[1]), ["p6", "p5", "p4", "p3", "p2"]);
   // the page wires the gallery's own selection, never the union
   const page = read("town/pages/index.astro");
-  assert.match(page, /hero: heroSparks\(galleryEntries\(calendar, eventsData, sparksData\), \{ pictureOf: sparkPictureOf, copyOf: townMediaCopy, hrefOf: sparkHref \}\)/);
+  assert.match(page, /hero: heroSparks\(galleryEntries\(calendar, eventsData, sparksData\), \{ pictureOf: sparkPictureOf, hrefOf: sparkHref \}\)/);
   assert.doesNotMatch(page, /collectSparks/, "the front page does not call the union");
   assert.match(read("town/pages/sparks/index.astro"), /const \{ registerOk, entries \} = galleryEntries\(calendar, eventsData, sparksData\);/, "the gallery reads the very same rows");
 });
@@ -95,27 +93,20 @@ test("UI-88 · duplicates: the register's first view of an id wins (as the galle
   assert.deepEqual(got.map((h) => h.id.split("/")[1]), ["same-a", "other"], "the twin is the gallery's unpictured first view; the shared picture once, the newer Spark's");
 });
 
-test("UI-88 · SIZE: the hero shows the door's own -256 copy, never the full upload; a picture with no derivable copy is not a candidate", () => {
+test("UI-88 · PICTURE: the hero shows the gallery's own picture URL, exactly, for every picture the gallery draws; no variant is derived or guessed", () => {
   const reg = [
-    S("jpg", 360), S("webp", 359, { picture: pic(359, "webp") }), S("png", 358, { picture: pic(358, "png") }),
-    S("svg", 370, { picture: pic(370, "svg") }),                                                  // a vector: the door mints no copy
-    S("rooted", 369, { picture: "/hero/fixture.jpg" }),                                         // the site's own path: no door copy to name
-    S("other-host", 368, { picture: "https://elsewhere.example.invalid/media/fixture-house/" + sha(368) + ".jpg" }),
-    S("query", 367, { picture: pic(367) + "?w=1600" }),                                         // a query is never guessed through
-    S("not-addressed", 366, { picture: "https://media.postmark.town/media/fixture-house/holiday.jpg" }), // not a content address
+    S("jpg", 360), S("webp", 359, { picture: pic(359, "webp") }),
+    S("rooted", 358, { picture: "/hero/fixture.jpg" }),                                         // the site's own path: the gallery draws it, so may the hero
     { ...S("object-pic", 357), picture: { url: pic(357), alt: "a fixture picture" } },           // the gallery's object form is the same picture
+    S("padded", 356, { picture: "  " + pic(356) + "  " }),                                       // as the gallery trims it
   ];
   const got = choose(ok(reg));
-  assert.deepEqual(got.map((h) => h.id.split("/")[1]), ["jpg", "webp", "png", "object-pic"], "only pictures the door has a copy of, newest first");
-  assert.deepEqual(got.map((h) => h.src), [copy(360), copy(359, "webp"), copy(358, "png"), copy(357)], "each the -256 copy, in its own format");
-  assert.ok(got.every((h) => /-256\.(jpg|png|webp)$/.test(h.src)), "no full upload");
-  assert.equal(HERO_COPY, 256);
-  // the derivation itself (Office src/media.mjs thumbObjectKey: media/<household>/<sha>-<size>.<ext>, sizes 96 and 256, rasters only)
-  assert.equal(townMediaCopy(pic(1), 96), "https://media.postmark.town/media/fixture-house/" + sha(1) + "-96.jpg");
-  for (const [v, size] of [[pic(1), 1600], [pic(1, "gif"), 256], [pic(1, "JPG"), 256], [pic(1).replace("https:", "http:"), 256], [pic(1).replace(".town/", ".town:8443/"), 256],
-    [pic(1) + "#x", 256], ["https://media.postmark.town/media/" + sha(1) + ".jpg", 256], [copy(1), 256], [null, 256], ["", 256]]) {
-    assert.equal(townMediaCopy(v, size), null, `${v} at ${size}: no copy named`);
-  }
+  assert.deepEqual(got.map((h) => h.src), reg.map((s) => pictureOf(s).src), "each the very URL the gallery's card draws");
+  assert.ok(got.every((h) => !/-(96|256)\.[a-z]+$/.test(h.src) && !h.src.includes("?")), "no derived copy and no guessed resizing query");
+  // no eligibility narrower than the gallery's: a picture on another https host the gallery draws is a candidate too
+  assert.deepEqual(choose(ok([S("elsewhere", 300, { picture: "https://elsewhere.example.invalid/fixture.png" })])).map((h) => h.src), ["https://elsewhere.example.invalid/fixture.png"]);
+  // the five chosen are never baked in: the same code over another register chooses that register's five
+  assert.doesNotMatch(read("src/lib/landing-hero.mjs"), /media\.postmark\.town|[0-9a-f]{64}/, "no picture, host or Spark is named in the chooser");
 });
 
 test("UI-88 · within one window, the register's own order; fewer than five shows those there are; none is a known empty list", () => {
@@ -311,7 +302,7 @@ function page({ n = 3, signedIn = false, ready = "complete", reduced = false } =
     return { ...attrs, dataset: { ...(attrs.dataset ?? {}) }, hidden: attrs.hidden ?? false, classList: { toggle: (k, on) => (on ? cls.add(k) : cls.delete(k)), contains: (k) => cls.has(k) },
       addEventListener: (t, f) => { (ls[t] ??= new Set()).add(f); }, removeEventListener: (t, f) => ls[t]?.delete(f), fire: (t, e = {}) => ls[t]?.forEach((f) => f(e)), contains: () => false };
   };
-  const imgs = Array.from({ length: n }, (_, i) => el({ src: "", dataset: { src: copy(i) } }));
+  const imgs = Array.from({ length: n }, (_, i) => el({ src: "", dataset: { src: pic(i) } }));
   const frames = imgs.map((img) => Object.assign(el(), { querySelector: () => img }));
   const credits = Array.from({ length: n }, () => el({ hidden: true }));
   const box = Object.assign(el(), { querySelectorAll: () => frames });
@@ -345,7 +336,7 @@ test("UI-88 · the page: the markup fetches nothing, a picture gets its src only
   assert.ok(p.frames.every((f) => !f.classList.contains("on")) && p.credits.every((k) => k.hidden), "the first failed: no frame on, no credit");
   assert.equal(p.probes.length, 2);
   p.probes[1].onload(); await settle();
-  assert.equal(p.imgs[1].src, copy(1), "loaded: the frame gets its src");
+  assert.equal(p.imgs[1].src, pic(1), "loaded: the frame gets its src");
   assert.deepEqual(p.frames.map((f) => f.classList.contains("on")), [false, true, false]);
   assert.deepEqual(p.credits.map((k) => k.hidden), [true, false, true], "the credit is the shown picture's, and only it");
   p.probes[2].onload(); await settle();
