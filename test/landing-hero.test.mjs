@@ -327,6 +327,7 @@ function page({ n = 3, signedIn = false, ready = "complete", reduced = false } =
 test("UI-88 · the page: the markup fetches nothing, a picture gets its src only once loaded, and the credit shown is the picture's", async () => {
   const p = page({ ready: "loading" });
   mountHeroSparks(p.doc, p.win);
+  await p.c.tick(HERO_HOLD_MS * 2); // let anything the mount set going run (a request is made a microtask after it is decided)
   assert.equal(p.probes.length, 0, "before the load event nothing is asked for");
   assert.ok(p.imgs.every((i) => i.src === ""), "the frames' pictures have no src (the markup has data-src only)");
   p.doc.readyState = "complete"; p.win.fire("load"); await settle();
