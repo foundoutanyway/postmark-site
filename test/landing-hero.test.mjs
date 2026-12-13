@@ -85,12 +85,16 @@ test("UI-88 · newer but NOT eligible: refused/pending references, no picture, a
   assert.deepEqual(got.map((h) => h.id.split("/")[1]), ["older-2", "older-1"], "only the two eligible ones, newest first");
 });
 
-test("UI-88 · duplicates: the register's first view of an id wins (as the gallery's), and one picture is shown once", () => {
+test("UI-88 · duplicates: the register's first view of an id wins (as the gallery's); two Sparks sharing a picture are still two Sparks", () => {
   const first = { ...S("twin", 340), picture: undefined };
   const second = { ...S("twin", 399) }; // a later copy of the same id with a picture and a newer window: the gallery draws the first, unpictured
   const shared = [S("same-a", 350, { picture: pic(1) }), S("same-b", 349, { picture: pic(1) })];
   const got = choose(ok([first, second, ...shared, S("other", 300)]));
-  assert.deepEqual(got.map((h) => h.id.split("/")[1]), ["same-a", "other"], "the twin is the gallery's unpictured first view; the shared picture once, the newer Spark's");
+  assert.deepEqual(got.map((h) => h.id.split("/")[1]), ["same-a", "same-b", "other"], "the twin is the gallery's unpictured first view; both Sparks of the shared picture count");
+  assert.deepEqual(got.slice(0, 2).map((h) => [h.by, h.href]), [["maker-same-a", "/sparks/fixture-house/same-a/"], ["maker-same-b", "/sparks/fixture-house/same-b/"]], "each keeps its own credit");
+  // Facet's counterexample (UI-88 FIX): windows 10 and 9 share one picture, 8..5 each their own. The five newest SPARKS are 10..6, not 10,8,7,6,5
+  const reg = [10, 9, 8, 7, 6, 5].map((w) => S(`w${w}`, w, { picture: w >= 9 ? pic(1000) : pic(w) }));
+  assert.deepEqual(choose(ok(reg)).map((h) => h.id.split("/")[1]), ["w10", "w9", "w8", "w7", "w6"], "no second selection rule by picture");
 });
 
 test("UI-88 · PICTURE: the hero shows the gallery's own picture URL, exactly, for every picture the gallery draws; no variant is derived or guessed", () => {
@@ -306,7 +310,7 @@ function page({ n = 3, signedIn = false, ready = "complete", reduced = false } =
   const frames = imgs.map((img) => Object.assign(el(), { querySelector: () => img }));
   const credits = Array.from({ length: n }, () => el({ hidden: true }));
   const box = Object.assign(el(), { querySelectorAll: () => frames });
-  const creditBox = el();
+  const creditBox = Object.assign(el(), { contains: (x) => x?.inCredit === true }); // an element the test marks `inCredit` is inside the credit
   const attrs = new Set(signedIn ? ["data-lens"] : []);
   const doc = { readyState: ready, documentElement: { hasAttribute: (a) => attrs.has(a) },
     querySelector: (s) => ({ "[data-hero-sparks]": box, "[data-hero-credits]": creditBox })[s] ?? null,
@@ -347,6 +351,38 @@ test("UI-88 · the page: the markup fetches nothing, a picture gets its src only
   p.creditBox.fire("focusout", { relatedTarget: null });
   assert.deepEqual(p.frames.map((f) => f.classList.contains("on")), [false, false, true]);
   assert.deepEqual(p.credits.map((k) => k.hidden), [true, true, false], "the credit follows the picture");
+});
+
+test("UI-88 · the page: focus and pointer hold the credit TOGETHER: let go only when both have gone, whichever order they leave in", async () => {
+  // one page, two pictures loaded and a turn due; `dueTurn` waits past a whole hold and says whether the picture changed
+  const ready = async () => { const p = page({ n: 2 }); mountHeroSparks(p.doc, p.win); await settle(); p.probes[0].onload(); await settle(); p.probes[1].onload(); await settle(); return p; };
+  const on = (p) => p.frames.findIndex((f) => f.classList.contains("on"));
+  const dueTurn = async (p) => { const before = on(p); await p.c.tick(HERO_HOLD_MS * 2); return on(p) !== before; };
+  const inside = { inCredit: true };
+  {
+    const p = await ready(); // focus, then pointer, then the POINTER leaves: focus is still on the link
+    p.creditBox.fire("focusin"); p.creditBox.fire("pointerenter"); p.creditBox.fire("pointerleave");
+    assert.equal(await dueTurn(p), false, "the pointer left but the link still has focus: held");
+    assert.equal(p.credits[0].hidden, false, "the focused credit stays shown");
+    p.creditBox.fire("focusout", { relatedTarget: null });
+    assert.equal(on(p), 1, "both gone: the waiting turn comes");
+  }
+  {
+    const p = await ready(); // pointer, then focus, then FOCUS leaves: the pointer is still over it
+    p.creditBox.fire("pointerenter"); p.creditBox.fire("focusin"); p.creditBox.fire("focusout", { relatedTarget: null });
+    assert.equal(await dueTurn(p), false, "focus left but the pointer is still over the credit: held");
+    p.creditBox.fire("pointerleave");
+    assert.equal(on(p), 1, "both gone: the waiting turn comes");
+  }
+  {
+    const p = await ready(); // focus moving from one link to another inside the credit (the title to the maker's mention) keeps it
+    p.creditBox.fire("focusin"); p.creditBox.fire("focusout", { relatedTarget: inside }); p.creditBox.fire("focusin");
+    assert.equal(await dueTurn(p), false, "focus moved within the credit: held");
+    p.creditBox.fire("focusout", { relatedTarget: inside });
+    assert.equal(await dueTurn(p), false, "a focusout toward an element inside the credit is not leaving it");
+    p.creditBox.fire("focusout", { relatedTarget: null });
+    assert.equal(on(p), 1, "focus left the credit: the waiting turn comes");
+  }
 });
 
 test("UI-88 · the page: a signed-in reader (the landing not drawn) fetches nothing; leaving the page leaves no timer, listener or observer", async () => {

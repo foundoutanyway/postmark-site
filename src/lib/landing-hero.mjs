@@ -38,7 +38,8 @@ const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
  *   gallery    sparks.mjs galleryEntries(...) — `{ registerOk, entries }`, the /sparks/ grid's own rows
  *   pictureOf  calendar.mjs pictureOf — the picture the gallery draws, or null; the hero shows that very URL
  *   hrefOf     sparks.mjs sparkHref — the Spark's own page
- * Each: `{ id, title, by, src, href }`. The same picture twice is shown once (the newer Spark keeps it).
+ * Each: `{ id, title, by, src, href }`. The five newest SPARKS: two Sparks that hang the same picture are two Sparks, each with its own credit
+ * (the gallery's one de-duplication is by id, in galleryEntries; there is no second one by picture).
  */
 export function heroSparks(gallery, { pictureOf, hrefOf, n = HERO_SPARKS } = {}) {
   if (!gallery?.registerOk || !Array.isArray(gallery.entries)) return null;
@@ -51,15 +52,7 @@ export function heroSparks(gallery, { pictureOf, hrefOf, n = HERO_SPARKS } = {})
     rows.push({ s, src, win, order });
   });
   rows.sort((a, b) => b.win - a.win || a.order - b.order);
-  const seen = new Set();
-  const out = [];
-  for (const { s, src } of rows) {
-    if (seen.has(src)) continue;
-    seen.add(src);
-    out.push({ id: s.id, title: text(s.body), by: text(s.credit?.by), src, href: hrefOf(s.id) });
-    if (out.length === n) break;
-  }
-  return out;
+  return rows.slice(0, n).map(({ s, src }) => ({ id: s.id, title: text(s.body), by: text(s.credit?.by), src, href: hrefOf(s.id) }));
 }
 
 /**
@@ -183,12 +176,19 @@ export function mountHeroSparks(doc, win) {
   // nothing is fetched for them, and signing in or out on the page stops or begins the turn
   const signedIn = () => doc.documentElement.hasAttribute("data-lens");
   let rot = null;
-  const holdOn = () => rot?.hold(true), holdOff = () => rot?.hold(false);
-  const onLeave = (e) => { if (!creditBox?.contains(e.relatedTarget)) holdOff(); };
+  // the credit is held while the reader's focus is in it OR their pointer is over it, and let go only when both have gone: two conditions,
+  // never one shared switch (a pointer leaving must not turn the picture away from a link that still has focus, nor focus leaving from a pointer)
+  let focused = false, pointed = false;
+  const apply = () => rot?.hold(focused || pointed);
+  const onFocusIn = () => { focused = true; apply(); };
+  const onFocusOut = (e) => { if (!creditBox?.contains(e.relatedTarget)) { focused = false; apply(); } }; // focus moving within the credit keeps it
+  const onPointerEnter = () => { pointed = true; apply(); };
+  const onPointerLeave = () => { pointed = false; apply(); };
   const onLoad = () => rot?.start();
   const begin = () => {
     if (rot || signedIn()) return;
     rot = heroRotation({ count: frames.length, load, show, reduced, schedule: win.setTimeout.bind(win), cancel: win.clearTimeout.bind(win) });
+    if (focused || pointed) rot.hold(true);
     if (doc.readyState === "complete") rot.start();
     else win.addEventListener("load", onLoad, { once: true });
   };
@@ -202,10 +202,10 @@ export function mountHeroSparks(doc, win) {
   const lens = typeof win.MutationObserver === "function" ? new win.MutationObserver(() => (signedIn() ? end() : begin())) : null;
   const watch = () => lens?.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-lens"] });
   if (creditBox) {
-    creditBox.addEventListener("focusin", holdOn);
-    creditBox.addEventListener("focusout", onLeave);
-    creditBox.addEventListener("pointerenter", holdOn);
-    creditBox.addEventListener("pointerleave", holdOff);
+    creditBox.addEventListener("focusin", onFocusIn);
+    creditBox.addEventListener("focusout", onFocusOut);
+    creditBox.addEventListener("pointerenter", onPointerEnter);
+    creditBox.addEventListener("pointerleave", onPointerLeave);
   }
   win.addEventListener("pagehide", () => { end(); lens?.disconnect(); });
   win.addEventListener("pageshow", (e) => { if (e.persisted) { end(); watch(); begin(); } });
