@@ -325,24 +325,38 @@
 .pm .pm-landing .hero-spark img{display:block;width:100%;height:100%;object-fit:cover}
 .pm .pm-landing .hero-spark::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(10,18,34,.86) 0%,rgba(10,18,34,.84) 45%,rgba(10,18,34,.95) 68%,rgba(10,18,34,.975) 100%)}
 @media (prefers-reduced-motion:reduce){.pm .pm-landing .hero-spark{transition:none}}
-/* the credit: the picture's Spark (its own page) and its maker (the site's mention), on its own solid plate so it reads on any picture; out of
-   the flow (no shift when it comes), the one for the picture on shown, none on the default */
-/* on a wide screen the credit and its button keep to the right half, clear of the centred "SCROLL ↓" (a phone puts them above it, below) */
-.pm .pm-landing .hero-credits{position:absolute;right:16px;bottom:16px;max-width:min(62ch,calc(50% - 64px));z-index:1;display:flex;align-items:center;gap:8px}
-.pm .pm-landing .hero-credit{flex:1 1 auto;min-width:0;margin:0;padding:6px 12px;border-radius:10px;background:var(--night);color:var(--fg);font-family:"IBM Plex Mono",monospace;font-size:12px;line-height:1.6}
-/* the small Pause/Resume beside the credit (Darko: "Small Pause/Resume"): the credit's own plate and type, a real button, its word its state */
-.pm .pm-landing .hero-pause{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:6px 12px;border-radius:10px;border:1px solid var(--line);background:var(--night);color:var(--gold-bright);font-family:"IBM Plex Mono",monospace;font-size:12px;cursor:pointer}
+/* THE BACKGROUND'S CONTROL PANEL (Darko, 13 December, after watching it live: "the pause button, as well as the spark, author, and text and
+   link needs to be in the bottom left corner as it currently is now, but all united under one little control panel for it, for the background,
+   and remove "SPARK""). ONE small solid plate: the Pause/Resume as its first cell, then the shown picture's Spark (its words, linking to its own
+   page) and its maker (the site's mention). Hidden until a picture is on; the default has none. On a wide screen it sits in the hero's
+   bottom-left corner, out of the flow (nothing moves when it comes), its width kept to the left half so it never reaches the centred
+   "SCROLL ↓"; the calls to action end 110px above the hero's foot (the body's 70px and the cue), so it never meets them either. */
+.pm .pm-landing .hero-credits{position:absolute;left:16px;bottom:16px;max-width:min(62ch,calc(50% - 64px));z-index:1;display:flex;align-items:stretch;border:1px solid var(--line);border-radius:10px;background:var(--night);color:var(--fg);font-family:"IBM Plex Mono",monospace;font-size:12px;line-height:1.5}
+.pm .pm-landing .hero-credits[hidden]{display:none}
+/* the Pause/Resume, the panel's own first cell (Darko: "Small Pause/Resume"): a real button, its icon and word its state, its name saying what it
+   does now (landing-hero.mjs § paint) */
+.pm .pm-landing .hero-pause{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:40px;min-height:36px;margin:0;padding:6px 12px;border:0;border-right:1px solid var(--line);border-radius:9px 0 0 9px;background:transparent;color:var(--gold-bright);font:inherit;cursor:pointer}
+.pm .pm-landing .hero-pause:hover{background:rgba(243,217,166,.1)}
 .pm .pm-landing .hero-pause[hidden]{display:none}
 .pm .pm-landing .hero-pause:focus-visible{outline:2px solid var(--gold-bright);outline-offset:2px}
 .pm .pm-landing .hero-pause [data-hero-pause-icon]{font-size:10px;letter-spacing:-.1em}
+.pm .pm-landing .hero-credit{flex:1 1 auto;min-width:0;margin:0;padding:6px 12px}
 .pm .pm-landing .hero-credit[hidden]{display:none}
-/* a Spark's title is its whole first words, sometimes long: two lines at most here, one on a phone (the whole is on its page), and the maker
-   always shown on its own line under it */
-.pm .pm-landing .hero-credit .hc-line{display:flex;gap:8px;align-items:baseline}
-.pm .pm-landing .hero-credit .hc-k{flex:none;color:var(--muted);letter-spacing:.12em;text-transform:uppercase;font-size:11px}
-.pm .pm-landing .hero-credit a[data-hero-credit-link]{min-width:0;color:var(--gold-bright);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+/* a Spark's words are its whole first line, sometimes long: two lines at most here, one on a phone (the whole is on its page), and the maker
+   always shown on its own line under them */
+.pm .pm-landing .hero-credit a[data-hero-credit-link]{color:var(--gold-bright);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .pm .pm-landing .hero-credit .hc-by{display:block}
-@media (max-width:820px){.pm .pm-landing .hero-credits{left:16px;right:16px;bottom:44px;max-width:none}.pm .pm-landing .hero-credit a[data-hero-credit-link]{-webkit-line-clamp:1}}
+/* a phone: the hero is taller than its screen, and its bottom-left corner on the first screen is "See how it works". So the panel joins that
+   button's row and takes the room beside it (in the flow, never over a control, and no taller than the button, so nothing moves): the Pause is
+   on the first screen. The button shows its icon alone there; its name still says Pause or Resume. */
+@media (max-width:820px){
+  .pm .pm-landing .hero-credits{position:static;flex:1 1 0;min-width:0;max-width:none;align-self:flex-start;font-size:11px;line-height:1.35}
+  .pm .pm-landing .hero-pause{min-width:38px;padding:0 10px}
+  .pm .pm-landing .hero-pause .hp-word{display:none}
+  .pm .pm-landing .hero-credit{padding:3px 10px}
+  .pm .pm-landing .hero-credit a[data-hero-credit-link]{-webkit-line-clamp:1}
+  .pm .pm-landing .hero-credit .hc-by{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
 /* section 02 ends with the whole World (UI-83): the section's own link style (.go, as "visit this home →"), on its own line under the map and the
    home's card, at either width */
 .pm .pm-landing .atlas-more{margin-top:28px}

@@ -17,7 +17,9 @@
 //              one at a time, each while the one before is showing. One usable picture: no timer at all.
 //   MOTION     a slow crossfade (the CSS, HERO_FADE_MS) every HERO_HOLD_MS. Reduced motion: one loaded picture, no fade, no timer, followed live
 //              when the reader changes the setting with the page open.
-//   PAUSE      a small Pause/Resume button beside the credit (Darko: "Small Pause/Resume"): a pause lasts until Resume is pressed, whatever the
+//   PANEL      the Pause/Resume and the shown picture's credit are ONE small control panel for the background (Darko, 13 December: "all united
+//              under one little control panel for it, for the background, and remove "SPARK""), hidden until a picture is on (`paint`).
+//   PAUSE      a small Pause/Resume button, the panel's first cell (Darko: "Small Pause/Resume"): a pause lasts until Resume is pressed, whatever the
 //              reader's focus or pointer does, and no late load turns the picture past it. Holding (focus in the credit, the pointer over it) and
 //              the pause are three separate conditions; the picture waits while any one holds. The button itself is no part of the credit's
 //              hold: pressing Resume (which focuses it) resumes at once, with focus left on it. Under reduced motion there is nothing to pause:
@@ -197,8 +199,10 @@ export function mountHeroSparks(doc, win) {
   // leaving does not undo a pause, and only Resume ends a pause.
   let focused = false, pointed = false, paused = false;
   const apply = () => rot?.hold(focused || pointed || paused);
-  // the button: shown only while a picture is on, there is another to turn to, and the reader's setting allows motion; its words say what it does
+  // the panel (the button and the credits, one plate): shown only while a picture is on, so the default has none.
+  // The button: shown only while a picture is on, there is another to turn to, and the reader's setting allows motion; its words say what it does
   const paint = () => {
+    if (creditBox) creditBox.hidden = !(on >= 0);
     if (!pauseBtn) return;
     pauseBtn.hidden = !(on >= 0 && frames.length > 1 && !reduced.matches);
     pauseBtn.setAttribute("aria-label", paused ? "Resume the Spark pictures" : "Pause the Spark pictures");

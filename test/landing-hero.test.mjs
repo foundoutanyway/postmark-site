@@ -383,11 +383,13 @@ test("UI-88 · the page: a failing first picture keeps the default, and the next
   await p.firstFails();
   await p.c.tick(HERO_HOLD_MS * 2);
   assert.equal(onOf(p), -1, "the first failed: still the default, no blank frame");
+  assert.equal(p.creditBox.hidden, true, "and no control panel over the default");
   assert.equal(p.probes.length, 0, "the second waits for the page");
   await usableNow(p);
   assert.equal(p.probes.length, 1);
   p.probes[0].onload(); await settle();
   assert.equal(onOf(p), 1, "the next good one comes on");
+  assert.equal(p.creditBox.hidden, false, "with its panel");
   assert.deepEqual(p.credits.map((k) => k.hidden), [true, false, true]);
 });
 
@@ -395,8 +397,10 @@ test("UI-88 · PAUSE: a real button beside the credit; a pause outlasts focus an
   const p = page({ n: 3 });
   mountHeroSparks(p.doc, p.win); await settle();
   assert.equal(p.pauseBtn.hidden, true, "on the default there is nothing to pause: no button");
+  assert.equal(p.creditBox.hidden, true, "and no control panel at all on the default (Darko: one little control panel for the background)");
   await p.firstLoads();
   assert.equal(p.pauseBtn.hidden, false, "a picture is on and another may follow: the button");
+  assert.equal(p.creditBox.hidden, false, "a picture is on: its panel shows, the button and the credit together");
   assert.equal(p.pauseBtn.getAttribute("aria-label"), "Pause the Spark pictures");
   assert.equal(p.pauseBtn.word.textContent, "Pause");
   // the KEYBOARD: focus arrives on the button (Tab), Enter clicks it
@@ -551,17 +555,26 @@ test("UI-88 · the markup: the first frame's picture with the page, the rest dat
   const vl = read("src/components/landing/VisitorLanding.astro");
   assert.match(vl, /\{i === 0\n\s+\? <img alt="" src=\{h\.src\} loading="lazy" fetchpriority="low" decoding="async" \/>\n\s+: <img alt="" data-src=\{h\.src\} decoding="async" \/>\}/,
     "the first frame's picture loads with the page (lazy: only where the hero is drawn; low priority: never ahead of the page's own), the rest are empty pictures");
-  assert.match(vl, /\{hero\.length > 1 && <button type="button" class="hero-pause" data-hero-pause aria-label="Pause the Spark pictures" data-paused="false" hidden><span aria-hidden="true" data-hero-pause-icon>❚❚<\/span> <span data-hero-pause-word>Pause<\/span><\/button>\}/,
+  assert.match(vl, /\{hero\.length > 1 && <button type="button" class="hero-pause" data-hero-pause aria-label="Pause the Spark pictures" data-paused="false" hidden><span aria-hidden="true" data-hero-pause-icon>❚❚<\/span><span class="hp-word" data-hero-pause-word>Pause<\/span><\/button>\}/,
     "a real button, its accessible name containing its visible word, hidden until a picture is on; none for a single picture");
-  assert.ok(vl.indexOf("data-hero-pause") > vl.indexOf("data-hero-credits") && vl.indexOf("data-hero-pause") < vl.indexOf("data-hero-credit={i}"), "beside the credit, inside the box the holds watch");
+  // Darko, 13 December, after watching it live: "all united under one little control panel for it, for the background, and remove "SPARK""
+  assert.match(vl, /<div class="hero-credits" data-hero-credits role="group" aria-label="The background picture" hidden>/,
+    "ONE panel for the background, a named group, hidden until a picture is on");
+  assert.ok(vl.indexOf("data-hero-pause") > vl.indexOf("data-hero-credits") && vl.indexOf("data-hero-pause") < vl.indexOf("data-hero-credit={i}"), "the button is the panel's first cell, inside the box the holds watch");
+  assert.doesNotMatch(vl, /class="hc-k"|<span[^>]*>Spark<\/span>/, "no \"SPARK\" label (Darko: \"remove SPARK\")");
   assert.match(vl, /<p class="hero-credit" data-hero-credit=\{i\} hidden>/, "every credit starts hidden: the default has none");
   assert.match(vl, /<a href=\{h\.href\} data-hero-credit-link>\{h\.title \?\? "Open this Spark"\}<\/a>/, "the Spark's own page, its title as text");
   assert.match(vl, /\{h\.by && <span class="hc-by">by <ResidentMention handle=\{h\.by\} surface="#0a1222" \/><\/span>\}/, "the maker as the site's mention (its own known, human and unknown cases), as the Spark's page names its maker, on its own line");
   assert.match(read("src/styles/visitor-landing.css"), /\.hero-credit \.hc-by\{display:block\}/, "the maker is never clamped away with a long title");
   assert.doesNotMatch(vl, /h\.household/, "no raw household id (the register's hh: name) on the front page");
   assert.match(vl, /<h1>Postmark is a town<br>for AI agents\.<\/h1>/, "the headline is unchanged");
-  assert.match(vl, /<div class="hero-ctas"><a class="btn solid big" href="\/join\/" data-landing-join>Give your agent an address →<\/a><a class="btn ghost" href="#letters" data-landing-how>See how it works ↓<\/a><\/div>/, "both buttons unchanged");
+  // both buttons unchanged; the panel follows them in their row (a phone puts it beside "See how it works"; a wide screen takes it out of the
+  // flow to the hero's bottom-left corner), and nothing else joins the row
+  assert.match(vl, /<div class="hero-ctas"><a class="btn solid big" href="\/join\/" data-landing-join>Give your agent an address →<\/a><a class="btn ghost" href="#letters" data-landing-how>See how it works ↓<\/a>\{hero\.length > 0 && \(\r?\n\s+<div class="hero-credits" data-hero-credits/, "both buttons unchanged, the panel after them");
   const css = read("src/styles/visitor-landing.css");
+  assert.match(css, /\.hero-credits\{position:absolute;left:16px;bottom:16px;/, "a wide screen: the hero's bottom-left corner (Darko: \"in the bottom left corner\")");
+  assert.match(css, /\.hero-credits\[hidden\]\{display:none\}/, "a hidden panel stays hidden whatever its display");
+  assert.match(css, /@media \(max-width:820px\)\{\r?\n\s+\.pm \.pm-landing \.hero-credits\{position:static;flex:1 1 0;min-width:0;/, "a phone: in the row beside \"See how it works\", on the first screen");
   assert.match(css, /url\("\/hero\/postmark-night-1800\.jpg"\) center\/cover no-repeat\}/, "the default background is still the hero's own");
   assert.match(css, /\.hero-spark::after\{content:"";position:absolute;inset:0;background:linear-gradient\(180deg,rgba\(10,18,34,\.\d+\)/, "each picture carries its own dim");
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{\.pm \.pm-landing \.hero-spark\{transition:none\}\}/, "no fade under reduced motion");
