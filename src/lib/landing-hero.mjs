@@ -8,14 +8,19 @@
 //              (the mark's locked window), highest first; within one window the register's own order. A Spark whose window is not served has no
 //              known recency and is not counted among the newest. Never slug order, never the authored experience time.
 //   NONE       an unread register is UNAVAILABLE, not empty: null, and the hero keeps the Postmark default. Fewer than five: those there are.
-//   SIZE       the gallery's own picture URL, as the gallery draws it (Facet's choice C, 13 December). The media door mints no copy larger
-//              than 256×286 (Office src/media.mjs THUMB_VARIANTS), and the pictures the five newest hang are uploads already 1024 to 1600 px
-//              wide; what the hero spends instead is WHEN it fetches (below): never before the page has loaded, never two at once.
+//   SIZE       the gallery's own picture URL, as the gallery draws it (Darko, 13 December: "Deferred originals"). The media door mints no copy
+//              larger than 256×286 (Office src/media.mjs THUMB_VARIANTS); the uploads the five newest hang today are 1024 to 1600 px wide, one
+//              of them 1.5 MB (a measured cost, not a bound on future uploads). No cache, no image service, no guessed resizing URL.
 //   WHEN       the default is the hero's own CSS background and stays until a Spark picture has LOADED; a picture that fails is skipped, never
-//              faded to. Nothing is asked for before the page has loaded, and then one picture at a time: the first, then each next one while the
-//              one before is showing. One usable picture: no timer at all.
+//              faded to. The FIRST picture loads with the page (its frame's <img> carries its src, lazy, so the hero's place in the viewport
+//              fetches it and a signed-in reader's undrawn landing does not); the second to fifth are asked for only once the page is usable,
+//              one at a time, each while the one before is showing. One usable picture: no timer at all.
 //   MOTION     a slow crossfade (the CSS, HERO_FADE_MS) every HERO_HOLD_MS. Reduced motion: one loaded picture, no fade, no timer, followed live
 //              when the reader changes the setting with the page open.
+//   PAUSE      a small Pause/Resume button beside the credit (Darko: "Small Pause/Resume"): a pause lasts until Resume is pressed, whatever the
+//              reader's focus or pointer does, and no late load turns the picture past it. Holding (focus in the credit, the pointer over it) and
+//              the pause are three separate conditions; the picture waits while any one holds. Under reduced motion there is nothing to pause:
+//              the button is not shown, and Resume can never turn a picture the reader's setting keeps still.
 //   CREDIT     each picture's credit (its Spark's title, linking to the Spark's page, and its maker as the site's ResidentMention, as the Spark's
 //              own page names its maker: no raw household id) is drawn by
 //              the build; this module only says which one is on. The default has none.
@@ -56,11 +61,11 @@ export function heroSparks(gallery, { pictureOf, hrefOf, n = HERO_SPARKS } = {})
 }
 
 /**
- * The timing. Nothing happens until `start()` (the page calls it once the page has loaded). Then candidates are loaded IN ORDER, one at a time,
- * until one loads: that one is shown (the default stays until then, and for good if none loads). With motion allowed, the next loadable one is
- * fetched while it shows and takes over `holdMs` after it came on; a held hero (a reader's focus or pointer on the credit) waits to be let go.
+ * The timing. Nothing happens until `start()`. Then candidates are loaded IN ORDER, one at a time, until one loads: that one is shown (the
+ * default stays until then, and for good if none loads). With motion allowed, the next loadable one is fetched while it shows and takes over
+ * `holdMs` after it came on; a held hero (the reader's focus or pointer on the credit, or the pause) waits to be let go.
  *   count      how many candidates
- *   load(i)    Promise<boolean>: candidate i loaded (true) or failed (false)
+ *   load(i)    Promise<boolean>: candidate i loaded (true) or failed (false); WHEN each may be asked for is the loader's (mountHeroSparks)
  *   show(i)    put candidate i on (its frame and its credit), every other off
  *   reduced    a MediaQueryList for (prefers-reduced-motion: reduce): `.matches`, and "change" events
  *   schedule/cancel/now   setTimeout, clearTimeout, Date.now (the suite hands in a fake clock)
@@ -137,10 +142,10 @@ export function heroRotation({ count, load, show, reduced, schedule = setTimeout
 }
 
 /**
- * The page's wiring: `[data-hero-sparks]` holds one `[data-hero-spark]` frame per candidate (an empty <img data-src>, so nothing is fetched by
- * the markup) and `[data-hero-credit]` one credit each, hidden. A frame's picture is given its `src` only once the browser has loaded it.
- * Returns the rotation (or null when there are no frames), started at the window's load; disposed on `pagehide`, restarted on a page restored
- * from the back-forward cache.
+ * The page's wiring. `[data-hero-sparks]` holds one `[data-hero-spark]` frame per candidate: the first frame's <img> carries its `src` (lazy,
+ * low priority: it loads with the page where the hero is drawn), every other an empty <img data-src> that is given its `src` only once the
+ * browser has loaded it. `[data-hero-credits]` holds one `[data-hero-credit]` each, hidden, and the `[data-hero-pause]` button.
+ * Returns the rotation (or null when there are no frames); disposed on `pagehide`, restarted on a page restored from the back-forward cache.
  */
 export function mountHeroSparks(doc, win) {
   const box = doc.querySelector("[data-hero-sparks]");
@@ -149,53 +154,84 @@ export function mountHeroSparks(doc, win) {
   if (!frames.length) return null;
   const credits = [...doc.querySelectorAll("[data-hero-credit]")];
   const creditBox = doc.querySelector("[data-hero-credits]");
+  const pauseBtn = doc.querySelector("[data-hero-pause]");
   const reduced = win.matchMedia("(prefers-reduced-motion: reduce)");
-  let probes = [];
+  let probes = [], gen = 0;
 
-  const load = (i) => new Promise((ok) => {
-    const img = frames[i].querySelector("img");
-    const src = img?.dataset.src;
-    if (!src) return ok(false);
-    const probe = new win.Image();
-    probes.push(probe);
-    probe.decoding = "async";
-    probe.onload = () => {
-      const done = () => { img.src = src; ok(true); };
-      probe.decode ? probe.decode().then(done, () => ok(false)) : done();
-    };
-    probe.onerror = () => ok(false);
-    probe.src = src;
+  // the page is usable: its load event has fired (the later pictures wait for it; the first does not). One promise, one listener, for the page.
+  const usable = new Promise((ok) => (doc.readyState === "complete" ? ok() : win.addEventListener("load", () => ok(), { once: true })));
+  // the first picture is the markup's own <img src>: it has loaded, or failed, or it will say which
+  const first = (img) => new Promise((ok) => {
+    if (!img?.getAttribute("src")) return ok(false);
+    if (img.complete) return ok(img.naturalWidth > 0);
+    img.addEventListener("load", () => ok(img.naturalWidth > 0), { once: true });
+    img.addEventListener("error", () => ok(false), { once: true });
   });
-  const show = (i) => {
-    frames.forEach((f, k) => f.classList.toggle("on", k === i));
-    credits.forEach((c, k) => { c.hidden = k !== i; });
-    box.dataset.on = String(i);
+  const load = async (i) => {
+    const img = frames[i].querySelector("img");
+    if (i === 0) return first(img);
+    const mine = gen;
+    await usable;
+    const src = img?.dataset.src;
+    if (!src || mine !== gen) return false; // nothing is asked for on behalf of a turn that has ended
+    return new Promise((ok) => {
+      const probe = new win.Image();
+      probes.push(probe);
+      probe.decoding = "async";
+      probe.onload = () => {
+        const done = () => { img.src = src; ok(true); };
+        probe.decode ? probe.decode().then(done, () => ok(false)) : done();
+      };
+      probe.onerror = () => ok(false);
+      probe.src = src;
+    });
   };
 
   // a signed-in reader has this landing in the document but not drawn (town/pages/index.astro: html[data-lens] .pm-landing { display: none }):
-  // nothing is fetched for them, and signing in or out on the page stops or begins the turn
+  // the first frame's lazy picture is never laid out for them and nothing else is asked for; signing in or out on the page stops or begins the turn
   const signedIn = () => doc.documentElement.hasAttribute("data-lens");
-  let rot = null;
-  // the credit is held while the reader's focus is in it OR their pointer is over it, and let go only when both have gone: two conditions,
-  // never one shared switch (a pointer leaving must not turn the picture away from a link that still has focus, nor focus leaving from a pointer)
-  let focused = false, pointed = false;
-  const apply = () => rot?.hold(focused || pointed);
+  let rot = null, on = -1;
+  // THREE separate conditions keep the picture (and its credit): the reader's focus is in the credit, their pointer is over it, or they pressed
+  // Pause. One going never clears another: a pointer leaving does not turn the picture away from a link that still has focus, focus leaving
+  // does not undo a pause, and only Resume ends a pause.
+  let focused = false, pointed = false, paused = false;
+  const apply = () => rot?.hold(focused || pointed || paused);
+  // the button: shown only while a picture is on, there is another to turn to, and the reader's setting allows motion; its words say what it does
+  const paint = () => {
+    if (!pauseBtn) return;
+    pauseBtn.hidden = !(on >= 0 && frames.length > 1 && !reduced.matches);
+    pauseBtn.setAttribute("aria-label", paused ? "Resume the Spark pictures" : "Pause the Spark pictures");
+    const word = pauseBtn.querySelector("[data-hero-pause-word]");
+    if (word) word.textContent = paused ? "Resume" : "Pause";
+    const icon = pauseBtn.querySelector("[data-hero-pause-icon]");
+    if (icon) icon.textContent = paused ? "▶" : "❚❚";
+    pauseBtn.dataset.paused = paused ? "true" : "false";
+  };
+  const show = (i) => {
+    on = i;
+    frames.forEach((f, k) => f.classList.toggle("on", k === i));
+    credits.forEach((c, k) => { c.hidden = k !== i; });
+    box.dataset.on = String(i);
+    paint();
+  };
   const onFocusIn = () => { focused = true; apply(); };
   const onFocusOut = (e) => { if (!creditBox?.contains(e.relatedTarget)) { focused = false; apply(); } }; // focus moving within the credit keeps it
   const onPointerEnter = () => { pointed = true; apply(); };
   const onPointerLeave = () => { pointed = false; apply(); };
-  const onLoad = () => rot?.start();
+  const onPause = () => { paused = !paused; apply(); paint(); };
+  const onSetting = () => paint();
   const begin = () => {
     if (rot || signedIn()) return;
     rot = heroRotation({ count: frames.length, load, show, reduced, schedule: win.setTimeout.bind(win), cancel: win.clearTimeout.bind(win) });
-    if (focused || pointed) rot.hold(true);
-    if (doc.readyState === "complete") rot.start();
-    else win.addEventListener("load", onLoad, { once: true });
+    apply();
+    reduced.addEventListener?.("change", onSetting);
+    rot.start();
   };
   const end = () => {
-    win.removeEventListener("load", onLoad);
+    gen++;
     rot?.dispose();
     rot = null;
+    reduced.removeEventListener?.("change", onSetting);
     for (const p of probes) { p.onload = null; p.onerror = null; }
     probes = [];
   };
@@ -207,9 +243,11 @@ export function mountHeroSparks(doc, win) {
     creditBox.addEventListener("pointerenter", onPointerEnter);
     creditBox.addEventListener("pointerleave", onPointerLeave);
   }
+  pauseBtn?.addEventListener("click", onPause);
   win.addEventListener("pagehide", () => { end(); lens?.disconnect(); });
   win.addEventListener("pageshow", (e) => { if (e.persisted) { end(); watch(); begin(); } });
+  paint();
   watch();
   begin();
-  return { get rotation() { return rot; }, dispose: () => { end(); lens?.disconnect(); } };
+  return { get rotation() { return rot; }, get paused() { return paused; }, dispose: () => { end(); lens?.disconnect(); } };
 }

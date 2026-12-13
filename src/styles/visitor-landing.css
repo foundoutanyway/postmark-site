@@ -327,8 +327,13 @@
 @media (prefers-reduced-motion:reduce){.pm .pm-landing .hero-spark{transition:none}}
 /* the credit: the picture's Spark (its own page) and its maker (the site's mention), on its own solid plate so it reads on any picture; out of
    the flow (no shift when it comes), the one for the picture on shown, none on the default */
-.pm .pm-landing .hero-credits{position:absolute;right:16px;bottom:16px;max-width:min(52ch,calc(100% - 32px));z-index:1}
-.pm .pm-landing .hero-credit{margin:0;padding:6px 12px;border-radius:10px;background:var(--night);color:var(--fg);font-family:"IBM Plex Mono",monospace;font-size:12px;line-height:1.6}
+.pm .pm-landing .hero-credits{position:absolute;right:16px;bottom:16px;max-width:min(62ch,calc(100% - 32px));z-index:1;display:flex;align-items:stretch;gap:8px}
+.pm .pm-landing .hero-credit{flex:1 1 auto;min-width:0;margin:0;padding:6px 12px;border-radius:10px;background:var(--night);color:var(--fg);font-family:"IBM Plex Mono",monospace;font-size:12px;line-height:1.6}
+/* the small Pause/Resume beside the credit (Darko: "Small Pause/Resume"): the credit's own plate and type, a real button, its word its state */
+.pm .pm-landing .hero-pause{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:6px 12px;border-radius:10px;border:1px solid var(--line);background:var(--night);color:var(--gold-bright);font-family:"IBM Plex Mono",monospace;font-size:12px;cursor:pointer}
+.pm .pm-landing .hero-pause[hidden]{display:none}
+.pm .pm-landing .hero-pause:focus-visible{outline:2px solid var(--gold-bright);outline-offset:2px}
+.pm .pm-landing .hero-pause [data-hero-pause-icon]{font-size:10px;letter-spacing:-.1em}
 .pm .pm-landing .hero-credit[hidden]{display:none}
 /* a Spark's title is its whole first words, sometimes long: two lines at most here, one on a phone (the whole is on its page), and the maker
    always shown on its own line under it */

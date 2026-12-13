@@ -80,8 +80,9 @@ const REGINA = REGISTRAR_PICTURE;
 // `?no-inline`: always a file, never a data: URI Vite rewrites (it would re-quote the SVG), so the browser gets each company's own bytes.
 // THE TOP BACKGROUND'S SPARKS (UI-88; Darko, 13 December: "cycle through the 5 most recent spark images, dimmed, instead of just the postmark
 // default"). `L.hero` is landing-hero.mjs § heroSparks: the /sparks/ gallery's own pictured rows, newest acceptance first, or null when the
-// register was not read. The default stays the hero's CSS background; each frame is an empty picture (`data-src`, nothing fetched by the markup)
-// that the island fills once the page has loaded and the picture has. Each frame's credit is drawn here, the maker as the site's mention.
+// register was not read. The default stays the hero's CSS background. The first frame's picture loads with the page (lazy, so only where the
+// hero is drawn); every other frame is an empty picture (`data-src`) the island fills one at a time once the page is usable and the picture has
+// loaded (Darko: "Deferred originals"). Each frame's credit is drawn here, the maker as the site's mention, with the small Pause/Resume beside it.
 const hero = Array.isArray(L.hero) ? L.hero : [];
 const MARK_URLS = import.meta.glob("../../assets/landing/marks/*.{svg,png}", { query: "?no-inline", import: "default", eager: true });
 const COMPANIES = companyRow(MARKS.row, (file) => MARK_URLS[`../../assets/landing/marks/${file}`]);
@@ -92,7 +93,9 @@ const COMPANIES = companyRow(MARKS.row, (file) => MARK_URLS[`../../assets/landin
 <header class="hero">
   {hero.length > 0 && (
     <div class="hero-sparks" data-hero-sparks aria-hidden="true">
-      {hero.map((h, i) => <div class="hero-spark" data-hero-spark={i}><img alt="" data-src={h.src} decoding="async" /></div>)}
+      {hero.map((h, i) => <div class="hero-spark" data-hero-spark={i}>{i === 0
+        ? <img alt="" src={h.src} loading="lazy" fetchpriority="low" decoding="async" />
+        : <img alt="" data-src={h.src} decoding="async" />}</div>)}
     </div>
   )}
   <div class="wrap">
@@ -116,6 +119,7 @@ const COMPANIES = companyRow(MARKS.row, (file) => MARK_URLS[`../../assets/landin
   </div>
   {hero.length > 0 && (
     <div class="hero-credits" data-hero-credits>
+      {hero.length > 1 && <button type="button" class="hero-pause" data-hero-pause aria-label="Pause the Spark pictures" data-paused="false" hidden><span aria-hidden="true" data-hero-pause-icon>❚❚</span> <span data-hero-pause-word>Pause</span></button>}
       {hero.map((h, i) => (
         <p class="hero-credit" data-hero-credit={i} hidden>
           <span class="hc-line"><span class="hc-k">Spark</span> <a href={h.href} data-hero-credit-link>{h.title ?? "Open this Spark"}</a></span>
@@ -375,7 +379,7 @@ const COMPANIES = companyRow(MARKS.row, (file) => MARK_URLS[`../../assets/landin
   // the site's one mention, as DOM: the same tree ResidentMention draws at build time (resident-mention.mjs § mentionNode), from the model the
   // build put in the homes' JSON, so a pin's redraw names its owner exactly as the first card did
   import { mentionNode } from "@/lib/resident-mention.mjs";
-  // UI-88: the top background's Sparks, in turn once the page has loaded (landing-hero.mjs says when and how)
+  // UI-88: the top background's Sparks in turn, with their Pause/Resume (landing-hero.mjs says when and how)
   import { mountHeroSparks } from "@/lib/landing-hero.mjs";
   mountHeroSparks(document, window);
 

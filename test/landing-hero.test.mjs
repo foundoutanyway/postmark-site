@@ -172,10 +172,10 @@ function rig({ count = 5, reduced = false } = {}) {
   return { c, L, m, shown, rot };
 }
 
-test("UI-88 · nothing is asked for before the page has loaded; then ONE at a time, and the default stays until a picture has loaded", async () => {
+test("UI-88 · the timing asks for nothing before start(); then ONE at a time, and the default stays until a picture has loaded", async () => {
   const { c, L, shown, rot } = rig();
   await c.tick(60_000);
-  assert.deepEqual(L.asks, [], "no request before start (the page's load event)");
+  assert.deepEqual(L.asks, [], "no request before start (WHEN each may load is the page's loader: see the page tests)");
   rot.start(); await settle();
   assert.deepEqual(L.asks, [0], "the first only");
   await c.tick(30_000);
@@ -298,23 +298,32 @@ test("UI-88 · DISPOSAL leaves no timer and no listener, and a late answer shows
 });
 
 // ── the wiring, on a small stand-in for the page ──────────────────────────────────────────────────────────────────────────────────────────────
+// The markup's contract, as the stand-in carries it: the FIRST frame's <img> has its src from the markup (the browser fetches it with the page,
+// and the test says when it has loaded or failed: `firstLoads`, `firstFails`); every other has only data-src. The Pause/Resume button is there
+// from the markup, hidden. (The markup itself is pinned from its source below.)
 function page({ n = 3, signedIn = false, ready = "complete", reduced = false } = {}) {
   const c = clock(), m = mq(reduced);
-  const el = (attrs = {}) => {
+  const el = (props = {}) => {
     const ls = {};
     const cls = new Set();
-    return { ...attrs, dataset: { ...(attrs.dataset ?? {}) }, hidden: attrs.hidden ?? false, classList: { toggle: (k, on) => (on ? cls.add(k) : cls.delete(k)), contains: (k) => cls.has(k) },
-      addEventListener: (t, f) => { (ls[t] ??= new Set()).add(f); }, removeEventListener: (t, f) => ls[t]?.delete(f), fire: (t, e = {}) => ls[t]?.forEach((f) => f(e)), contains: () => false };
+    const attrs = { ...(props.attrs ?? {}) };
+    return { ...props, dataset: { ...(props.dataset ?? {}) }, hidden: props.hidden ?? false, classList: { toggle: (k, on) => (on ? cls.add(k) : cls.delete(k)), contains: (k) => cls.has(k) },
+      getAttribute: (k) => attrs[k] ?? null, setAttribute: (k, v) => { attrs[k] = String(v); },
+      addEventListener: (t, f) => { (ls[t] ??= new Set()).add(f); }, removeEventListener: (t, f) => ls[t]?.delete(f), fire: (t, e = {}) => [...(ls[t] ?? [])].forEach((f) => f(e)), contains: () => false };
   };
-  const imgs = Array.from({ length: n }, (_, i) => el({ src: "", dataset: { src: pic(i) } }));
+  const imgs = Array.from({ length: n }, (_, i) => (i === 0 ? el({ src: pic(0), attrs: { src: pic(0) }, complete: false, naturalWidth: 0 }) : el({ src: "", dataset: { src: pic(i) } })));
   const frames = imgs.map((img) => Object.assign(el(), { querySelector: () => img }));
   const credits = Array.from({ length: n }, () => el({ hidden: true }));
   const box = Object.assign(el(), { querySelectorAll: () => frames });
   const creditBox = Object.assign(el(), { contains: (x) => x?.inCredit === true }); // an element the test marks `inCredit` is inside the credit
+  const word = el({ textContent: "Pause" }), icon = el({ textContent: "❚❚" });
+  const pauseBtn = n > 1 ? Object.assign(el({ hidden: true, attrs: { "aria-label": "Pause the Spark pictures" } }), { querySelector: (s) => ({ "[data-hero-pause-word]": word, "[data-hero-pause-icon]": icon })[s] ?? null, word }) : null;
   const attrs = new Set(signedIn ? ["data-lens"] : []);
   const doc = { readyState: ready, documentElement: { hasAttribute: (a) => attrs.has(a) },
-    querySelector: (s) => ({ "[data-hero-sparks]": box, "[data-hero-credits]": creditBox })[s] ?? null,
+    querySelector: (s) => ({ "[data-hero-sparks]": box, "[data-hero-credits]": creditBox, "[data-hero-pause]": pauseBtn })[s] ?? null,
     querySelectorAll: (s) => (s === "[data-hero-credit]" ? credits : []) };
+  const firstLoads = async () => { imgs[0].complete = true; imgs[0].naturalWidth = 1600; imgs[0].fire("load"); await settle(); };
+  const firstFails = async () => { imgs[0].complete = true; imgs[0].fire("error"); await settle(); };
   const probes = [];
   const winLs = {};
   let observer = null;
@@ -325,37 +334,114 @@ function page({ n = 3, signedIn = false, ready = "complete", reduced = false } =
     fire: (t, e = {}) => [...(winLs[t] ?? [])].forEach((f) => f(e)),
     MutationObserver: class { constructor(f) { this.f = f; observer = this; } observe() { this.on = true; } disconnect() { this.on = false; } },
   };
-  return { c, m, imgs, frames, credits, creditBox, doc, win, probes, attrs, observer: () => observer, winLs };
+  return { c, m, imgs, frames, credits, creditBox, pauseBtn, doc, win, probes, attrs, observer: () => observer, winLs, firstLoads, firstFails };
 }
+const onOf = (p) => p.frames.findIndex((f) => f.classList.contains("on"));
+const usableNow = async (p) => { p.doc.readyState = "complete"; p.win.fire("load"); await settle(); };
 
-test("UI-88 · the page: the markup fetches nothing, a picture gets its src only once loaded, and the credit shown is the picture's", async () => {
+test("UI-88 · the page: the FIRST picture comes with the page; the later ones are asked for only once the page is usable, one at a time", async () => {
   const p = page({ ready: "loading" });
   mountHeroSparks(p.doc, p.win);
-  await p.c.tick(HERO_HOLD_MS * 2); // let anything the mount set going run (a request is made a microtask after it is decided)
-  assert.equal(p.probes.length, 0, "before the load event nothing is asked for");
-  assert.ok(p.imgs.every((i) => i.src === ""), "the frames' pictures have no src (the markup has data-src only)");
-  p.doc.readyState = "complete"; p.win.fire("load"); await settle();
-  assert.equal(p.probes.length, 1, "the first picture only");
-  assert.equal(p.imgs[0].src, "", "not yet loaded: the frame's picture is still empty, the default shows");
+  await settle();
+  assert.equal(p.imgs[0].getAttribute("src"), pic(0), "the first frame's picture is the markup's own (the browser fetches it with the page)");
+  assert.ok(p.imgs.slice(1).every((i) => i.src === ""), "every later frame's picture is empty: data-src only");
+  assert.ok(p.frames.every((f) => !f.classList.contains("on")) && p.credits.every((k) => k.hidden), "not loaded yet: the default, no credit");
+  await p.firstLoads();
+  assert.equal(onOf(p), 0, "the first has loaded: it comes on, while the page is still loading");
+  assert.deepEqual(p.credits.map((k) => k.hidden), [false, true, true], "with its own credit, and only it");
+  await p.c.tick(HERO_HOLD_MS * 3);
+  assert.equal(p.probes.length, 0, "before the page is usable no later picture is asked for, however long the first has shown");
+  assert.equal(onOf(p), 0, "and nothing turns to a picture not asked for");
+  await usableNow(p);
+  assert.equal(p.probes.length, 1, "usable: the second only");
   p.probes[0].onerror(); await settle();
-  assert.ok(p.frames.every((f) => !f.classList.contains("on")) && p.credits.every((k) => k.hidden), "the first failed: no frame on, no credit");
-  assert.equal(p.probes.length, 2);
+  assert.equal(p.probes.length, 2, "the second failed: then the third, still one at a time");
+  assert.equal(onOf(p), 0, "a failed picture is never turned to");
   p.probes[1].onload(); await settle();
-  assert.equal(p.imgs[1].src, pic(1), "loaded: the frame gets its src");
-  assert.deepEqual(p.frames.map((f) => f.classList.contains("on")), [false, true, false]);
-  assert.deepEqual(p.credits.map((k) => k.hidden), [true, false, true], "the credit is the shown picture's, and only it");
-  p.probes[2].onload(); await settle();
-  p.creditBox.fire("focusin");
-  await p.c.tick(HERO_HOLD_MS * 2);
-  assert.deepEqual(p.credits.map((k) => k.hidden), [true, false, true], "focus on the credit holds it");
-  p.creditBox.fire("focusout", { relatedTarget: null });
-  assert.deepEqual(p.frames.map((f) => f.classList.contains("on")), [false, false, true]);
+  assert.equal(p.imgs[2].src, pic(2), "loaded: that frame gets its src, and not before");
+  assert.equal(p.imgs[1].src, "", "the failed one never gets one");
+  await p.c.tick(HERO_HOLD_MS);
+  assert.equal(onOf(p), 2);
   assert.deepEqual(p.credits.map((k) => k.hidden), [true, true, false], "the credit follows the picture");
+});
+
+test("UI-88 · the page: a failing first picture keeps the default, and the next is asked for only once the page is usable", async () => {
+  const p = page({ ready: "loading" });
+  mountHeroSparks(p.doc, p.win);
+  await p.firstFails();
+  await p.c.tick(HERO_HOLD_MS * 2);
+  assert.equal(onOf(p), -1, "the first failed: still the default, no blank frame");
+  assert.equal(p.probes.length, 0, "the second waits for the page");
+  await usableNow(p);
+  assert.equal(p.probes.length, 1);
+  p.probes[0].onload(); await settle();
+  assert.equal(onOf(p), 1, "the next good one comes on");
+  assert.deepEqual(p.credits.map((k) => k.hidden), [true, false, true]);
+});
+
+test("UI-88 · PAUSE: a real button beside the credit; a pause outlasts focus and pointer leaving and any late load, and only Resume ends it", async () => {
+  const p = page({ n: 3 });
+  mountHeroSparks(p.doc, p.win); await settle();
+  assert.equal(p.pauseBtn.hidden, true, "on the default there is nothing to pause: no button");
+  await p.firstLoads();
+  assert.equal(p.pauseBtn.hidden, false, "a picture is on and another may follow: the button");
+  assert.equal(p.pauseBtn.getAttribute("aria-label"), "Pause the Spark pictures");
+  assert.equal(p.pauseBtn.word.textContent, "Pause");
+  // a keyboard press: focus arrives on the button (inside the credit box), then its click
+  p.creditBox.fire("focusin"); p.pauseBtn.fire("click");
+  assert.equal(p.pauseBtn.getAttribute("aria-label"), "Resume the Spark pictures", "its name says what it will do now");
+  assert.equal(p.pauseBtn.word.textContent, "Resume");
+  assert.equal(p.pauseBtn.dataset.paused, "true");
+  p.creditBox.fire("focusout", { relatedTarget: null }); p.creditBox.fire("pointerenter"); p.creditBox.fire("pointerleave");
+  // the second picture loads LATE, after the pause
+  p.probes[0].onload(); await settle();
+  await p.c.tick(HERO_HOLD_MS * 4);
+  assert.equal(onOf(p), 0, "paused: focus and pointer gone and a picture loaded since, and still the same picture");
+  assert.equal(p.credits[0].hidden, false);
+  // Resume, by pointer this time: the pointer is still over the button, so it holds until it leaves
+  p.creditBox.fire("pointerenter"); p.pauseBtn.fire("click");
+  assert.equal(p.pauseBtn.word.textContent, "Pause");
+  assert.equal(onOf(p), 0, "resumed, but the pointer is still over the credit: held");
+  p.creditBox.fire("pointerleave");
+  assert.equal(onOf(p), 1, "the pointer gone too: the waiting picture comes on");
+  await settle(); // the third is asked for while the second shows
+  // a pause pressed while the pointer is over it, then the pointer leaves: still paused
+  p.creditBox.fire("pointerenter"); p.pauseBtn.fire("click"); p.creditBox.fire("pointerleave");
+  p.probes[1].onload(); await settle();
+  await p.c.tick(HERO_HOLD_MS * 3);
+  assert.equal(onOf(p), 1, "paused again: the pointer leaving does not end it");
+  p.pauseBtn.fire("click");
+  assert.equal(onOf(p), 2, "Resume: the picture that was waiting comes on at once");
+  await p.c.tick(HERO_HOLD_MS);
+  assert.equal(onOf(p), 0, "and the turn goes on from there");
+});
+
+test("UI-88 · PAUSE and reduced motion: no button while the setting keeps the picture still, and Resume can never turn it", async () => {
+  const p = page({ n: 3, reduced: true });
+  mountHeroSparks(p.doc, p.win); await settle();
+  await p.firstLoads();
+  assert.equal(onOf(p), 0, "one picture");
+  assert.equal(p.pauseBtn.hidden, true, "reduced motion: nothing turns, so no button");
+  assert.equal(p.probes.length, 0, "and no other picture is asked for");
+  p.m.set(false); await settle();
+  assert.equal(p.pauseBtn.hidden, false, "motion allowed, with the page open: the button");
+  p.pauseBtn.fire("click");
+  assert.equal(p.pauseBtn.dataset.paused, "true");
+  p.m.set(true); await settle();
+  assert.equal(p.pauseBtn.hidden, true, "reduced again: the button goes");
+  p.pauseBtn.fire("click"); // even a Resume that could not be pressed on the page
+  p.probes[0]?.onload(); await settle();
+  await p.c.tick(HERO_HOLD_MS * 4);
+  assert.equal(onOf(p), 0, "Resume does not defeat the reader's setting: still the one picture");
+  const one = page({ n: 1 });
+  mountHeroSparks(one.doc, one.win); await settle(); await one.firstLoads();
+  assert.equal(one.pauseBtn, null, "one picture: the markup draws no button (nothing to pause)");
+  assert.equal(one.c.pending(), 0, "and no timer");
 });
 
 test("UI-88 · the page: focus and pointer hold the credit TOGETHER: let go only when both have gone, whichever order they leave in", async () => {
   // one page, two pictures loaded and a turn due; `dueTurn` waits past a whole hold and says whether the picture changed
-  const ready = async () => { const p = page({ n: 2 }); mountHeroSparks(p.doc, p.win); await settle(); p.probes[0].onload(); await settle(); p.probes[1].onload(); await settle(); return p; };
+  const ready = async () => { const p = page({ n: 2 }); mountHeroSparks(p.doc, p.win); await settle(); await p.firstLoads(); p.probes[0].onload(); await settle(); return p; };
   const on = (p) => p.frames.findIndex((f) => f.classList.contains("on"));
   const dueTurn = async (p) => { const before = on(p); await p.c.tick(HERO_HOLD_MS * 2); return on(p) !== before; };
   const inside = { inCredit: true };
@@ -388,15 +474,17 @@ test("UI-88 · the page: focus and pointer hold the credit TOGETHER: let go only
 test("UI-88 · the page: a signed-in reader (the landing not drawn) fetches nothing; leaving the page leaves no timer, listener or observer", async () => {
   const s = page({ signedIn: true });
   mountHeroSparks(s.doc, s.win); await s.c.tick(HERO_HOLD_MS * 2);
-  assert.equal(s.probes.length, 0, "signed in: nothing fetched");
+  await s.firstLoads();
+  assert.equal(onOf(s), -1, "signed in: no turn runs (the first frame's lazy picture is never laid out on an undrawn landing)");
+  assert.equal(s.probes.length, 0, "and nothing is asked for");
   s.attrs.delete("data-lens"); s.observer().f(); await settle();
-  assert.equal(s.probes.length, 1, "signed out on the page: the turn begins");
+  assert.equal(onOf(s), 0, "signed out on the page: the turn begins with the first picture");
 
   const p = page();
   const mounted = mountHeroSparks(p.doc, p.win); await settle();
-  p.probes[0].onload(); await settle(); p.probes[1].onload(); await settle();
+  await p.firstLoads(); p.probes[0].onload(); await settle();
   assert.equal(p.c.pending(), 1, "control: a timer is running");
-  assert.equal(p.m.listeners(), 1, "control: the setting is followed");
+  assert.equal(p.m.listeners(), 2, "control: the setting is followed (the timing, and the button)");
   p.win.fire("pagehide");
   assert.equal(p.c.pending(), 0, "no timer after the page is left");
   assert.equal(p.m.listeners(), 0, "no media-query listener");
@@ -405,12 +493,23 @@ test("UI-88 · the page: a signed-in reader (the landing not drawn) fetches noth
   p.win.fire("pageshow", { persisted: true }); await settle();
   assert.equal(p.observer().on, true, "restored from the back-forward cache: watched again");
   assert.ok(mounted.rotation, "and turning again");
+
+  const late = page({ ready: "loading" }); // left before the page was usable: the later pictures it was waiting to ask for are never asked for
+  mountHeroSparks(late.doc, late.win); await late.firstLoads();
+  late.win.fire("pagehide");
+  await usableNow(late);
+  await late.c.tick(HERO_HOLD_MS * 2);
+  assert.equal(late.probes.length, 0, "a turn that ended asks for nothing when the page later becomes usable");
 });
 
 // ── the drawn page, pinned from its source ─────────────────────────────────────────────────────────────────────────────────────────────────────
-test("UI-88 · the markup: frames carry data-src only, the credit is the site's mention on its own plate, the default and the rest are unchanged", () => {
+test("UI-88 · the markup: the first frame's picture with the page, the rest data-src; the credit, the site's mention and the Pause/Resume; the rest unchanged", () => {
   const vl = read("src/components/landing/VisitorLanding.astro");
-  assert.match(vl, /<div class="hero-spark" data-hero-spark=\{i\}><img alt="" data-src=\{h\.src\} decoding="async" \/><\/div>/, "an empty picture, nothing fetched by the markup");
+  assert.match(vl, /\{i === 0\n\s+\? <img alt="" src=\{h\.src\} loading="lazy" fetchpriority="low" decoding="async" \/>\n\s+: <img alt="" data-src=\{h\.src\} decoding="async" \/>\}/,
+    "the first frame's picture loads with the page (lazy: only where the hero is drawn; low priority: never ahead of the page's own), the rest are empty pictures");
+  assert.match(vl, /\{hero\.length > 1 && <button type="button" class="hero-pause" data-hero-pause aria-label="Pause the Spark pictures" data-paused="false" hidden><span aria-hidden="true" data-hero-pause-icon>❚❚<\/span> <span data-hero-pause-word>Pause<\/span><\/button>\}/,
+    "a real button, its accessible name containing its visible word, hidden until a picture is on; none for a single picture");
+  assert.ok(vl.indexOf("data-hero-pause") > vl.indexOf("data-hero-credits") && vl.indexOf("data-hero-pause") < vl.indexOf("data-hero-credit={i}"), "beside the credit, inside the box the holds watch");
   assert.match(vl, /<p class="hero-credit" data-hero-credit=\{i\} hidden>/, "every credit starts hidden: the default has none");
   assert.match(vl, /<a href=\{h\.href\} data-hero-credit-link>\{h\.title \?\? "Open this Spark"\}<\/a>/, "the Spark's own page, its title as text");
   assert.match(vl, /\{h\.by && <span class="hc-by">by <ResidentMention handle=\{h\.by\} surface="#0a1222" \/><\/span>\}/, "the maker as the site's mention (its own known, human and unknown cases), as the Spark's page names its maker, on its own line");
@@ -423,6 +522,8 @@ test("UI-88 · the markup: frames carry data-src only, the credit is the site's 
   assert.match(css, /\.hero-spark::after\{content:"";position:absolute;inset:0;background:linear-gradient\(180deg,rgba\(10,18,34,\.\d+\)/, "each picture carries its own dim");
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{\.pm \.pm-landing \.hero-spark\{transition:none\}\}/, "no fade under reduced motion");
   assert.match(css, /\.hero-credit\[hidden\]\{display:none\}/, "a hidden credit stays hidden whatever its display");
+  assert.match(css, /\.hero-pause\[hidden\]\{display:none\}/, "a hidden button stays hidden whatever its display");
+  assert.match(css, /\.hero-pause:focus-visible\{outline:2px solid var\(--gold-bright\)/, "the button shows where keyboard focus is");
   // the lower Sparks section keeps its own chooser (visitor-landing.mjs § landingSparks), untouched
   assert.match(read("town/pages/index.astro"), /sparks: landingSparks\(sparksData, \{ pictureOf: sparkPictureOf \}\)/);
 });
