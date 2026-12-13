@@ -323,7 +323,7 @@
 .pm .pm-landing .hero-spark{position:absolute;inset:0;opacity:0;transition:opacity 2.4s ease-in-out}
 .pm .pm-landing .hero-spark.on{opacity:1}
 .pm .pm-landing .hero-spark img{display:block;width:100%;height:100%;object-fit:cover}
-.pm .pm-landing .hero-spark::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(10,18,34,.86) 0%,rgba(10,18,34,.84) 40%,rgba(10,18,34,.96) 100%)}
+.pm .pm-landing .hero-spark::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(10,18,34,.86) 0%,rgba(10,18,34,.84) 45%,rgba(10,18,34,.93) 68%,rgba(10,18,34,.96) 100%)}
 @media (prefers-reduced-motion:reduce){.pm .pm-landing .hero-spark{transition:none}}
 /* the credit: the picture's Spark (its own page) and its maker (the site's mention), on its own solid plate so it reads on any picture; out of
    the flow (no shift when it comes), the one for the picture on shown, none on the default */
