@@ -1904,16 +1904,17 @@ for (const r of residentRoll as any[]) {
       }
       document.addEventListener("focusin", function (ev) {
         var t = ev.target && ev.target.closest ? ev.target.closest(".c-who[data-pronouns]") : null;
-        // after the browser has brought the focused name into view (a focus scrolls it there after this event)
-        if (t && t.closest(".convo")) requestAnimationFrame(function () { fitPronouns(t); });
+        // where the browser's scroll to the focused name lands: this page scrolls smoothly, so the focus's scroll runs on for some frames after this
+        // event. The note is fitted each frame until the name has stopped moving (a second and a half at most); nothing on the page watches the scroll.
+        if (!t || !t.closest(".convo")) return;
+        var last = null, frames = 0;
+        (function step() {
+          if (document.activeElement !== t) return;
+          var top = t.getBoundingClientRect().top;
+          fitPronouns(t);
+          if (++frames < 90 && (frames < 3 || last === null || Math.abs(top - last) > 0.5)) { last = top; requestAnimationFrame(step); }
+        })();
       });
-      // and again whenever anything scrolls while a note shows (the page scrolls smoothly, so a focus's scroll runs on for a few frames; a reader may
-      // scroll with a note open)
-      document.addEventListener("scroll", function () {
-        var f = document.activeElement && document.activeElement.closest ? document.activeElement.closest(".convo .c-who[data-pronouns]") : null;
-        var t = document.querySelector(".convo .c-who[data-pronouns-open]") || f;
-        if (t) fitPronouns(t);
-      }, { capture: true, passive: true });
       document.addEventListener("click", function (ev) {
         var t = ev.target && ev.target.closest ? ev.target.closest(".c-who[data-pronouns]") : null;
         if (!t || !t.closest(".convo")) { closePronouns(null); return; }
