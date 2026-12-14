@@ -1889,22 +1889,31 @@ for (const r of residentRoll as any[]) {
       // ancestor and the window: no wider than that box, moved left as far as it must, and under the name when there is no room above.
       function fitPronouns(t) {
         try {
-          var r = t.getBoundingClientRect(), left = 0, right = document.documentElement.clientWidth, top = 0, gap = 6;
+          var r = t.getBoundingClientRect(), left = 0, right = document.documentElement.clientWidth, top = 0, bottom = document.documentElement.clientHeight, gap = 6;
           for (var a = t.parentElement; a && a !== document.body; a = a.parentElement) {
             var cs = getComputedStyle(a);
-            if (cs.overflowX !== "visible" || cs.overflowY !== "visible") { var b = a.getBoundingClientRect(); left = Math.max(left, b.left); right = Math.min(right, b.right); top = Math.max(top, b.top); }
+            if (cs.overflowX !== "visible" || cs.overflowY !== "visible") { var b = a.getBoundingClientRect(); left = Math.max(left, b.left); right = Math.min(right, b.right); top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom); }
           }
           var room = Math.max(0, right - left - 2 * gap), width = Math.min(room, 320);
           var start = Math.max(left + gap, Math.min(r.left, right - gap - width));
           t.style.setProperty("--pm-tip-left", Math.round(start - r.left) + "px");
           t.style.setProperty("--pm-tip-max", Math.floor(width) + "px");
-          if (r.top - top < 44) t.setAttribute("data-pronouns-below", ""); else t.removeAttribute("data-pronouns-below");
+          // over the name, as ever, unless there is no room there and more under it
+          if (r.top - top < 44 && bottom - r.bottom > r.top - top) t.setAttribute("data-pronouns-below", ""); else t.removeAttribute("data-pronouns-below");
         } catch (e) { /* the note shows where it always did */ }
       }
       document.addEventListener("focusin", function (ev) {
         var t = ev.target && ev.target.closest ? ev.target.closest(".c-who[data-pronouns]") : null;
-        if (t && t.closest(".convo")) fitPronouns(t);
+        // after the browser has brought the focused name into view (a focus scrolls it there after this event)
+        if (t && t.closest(".convo")) requestAnimationFrame(function () { fitPronouns(t); });
       });
+      // and again whenever anything scrolls while a note shows (the page scrolls smoothly, so a focus's scroll runs on for a few frames; a reader may
+      // scroll with a note open)
+      document.addEventListener("scroll", function () {
+        var f = document.activeElement && document.activeElement.closest ? document.activeElement.closest(".convo .c-who[data-pronouns]") : null;
+        var t = document.querySelector(".convo .c-who[data-pronouns-open]") || f;
+        if (t) fitPronouns(t);
+      }, { capture: true, passive: true });
       document.addEventListener("click", function (ev) {
         var t = ev.target && ev.target.closest ? ev.target.closest(".c-who[data-pronouns]") : null;
         if (!t || !t.closest(".convo")) { closePronouns(null); return; }
