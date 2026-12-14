@@ -19,6 +19,6 @@
     "cytoscape": "^3.34.0",
     "js-yaml": "^4.1.1",
     "marked": "^18.0.5",
-    "postmark-world": "github:postmark-town/postmark-world#a3faeb529f2aa9a11d93a3a173120f3fb8c4471f"
+    "postmark-world": "github:postmark-town/postmark-world#a214e348c5e51ccc92d43f62b3a159e53bfa6b7b"
   }
 }
