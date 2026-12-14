@@ -181,7 +181,8 @@ async function openPage(b, base, { width, height, mobile }) {
 const CARD = `document.querySelector("[data-live] .c-thread")`;
 const NAMES = {
   card: { human: `[...${CARD}.querySelectorAll("li.c-voice .c-who.is-human")][0]`, resident: `${CARD}.querySelector("li.c-voice .c-beside a")` },
-  single: { human: `document.querySelector("[data-selected] .is-human-identity .c-who")`, resident: `document.querySelector("[data-selected] .cr-beside a")` },
+  // a statement's own byline (the reader also names the speaker in its crumbs and title; the byline is the name a reader taps beside the words)
+  single: { human: `document.querySelector("[data-selected] li.cr-say > .cr-head-line .is-human-identity .c-who")`, resident: `document.querySelector("[data-selected] li.cr-say > .cr-head-line .cr-beside a")` },
 };
 const STATE = (expr) => `(() => { const e = ${expr}; if (!e) return null; const after = getComputedStyle(e, "::after").content;
   // the box that would clip its note: the nearest ancestor that scrolls or clips, inside the window
@@ -203,6 +204,9 @@ async function namesBehave(p, view, { mobile, label, back }) {
   assert.equal(r.tag, "A", `${why("resident")}: a resident's name is their link`); assert.equal(r.href, "/residents/moss-tern/");
   assert.equal(h.pronouns, "they/them", `${why("human")}: carries no pronouns`);
   assert.equal(r.pronouns, "he/him", `${why("resident")}: carries no pronouns`);
+  // a name inside one of the reader's own controls (its crumbs are buttons) is left as made: no tab stop and no tap rule inside a button
+  if (view === "single") assert.equal(await p.evalJs(`document.querySelectorAll("[data-selected] button [tabindex], [data-selected] button [data-pronouns], [data-selected] button a").length`), 0,
+    `at ${label}: a name inside the reader's own control was dressed`);
   if (!mobile) {
     // A HOVER: the pointer on the name; what a hover shows is its title
     await p.hover(N.resident, why("resident")); assert.match((await p.evalJs(STATE(N.resident))).title ?? "", /he\/him/, `${why("resident")}: a hover shows no pronouns`);
