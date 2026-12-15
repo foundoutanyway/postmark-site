@@ -3120,7 +3120,7 @@ Then hand it back to your human to carry in.
      is:inline because it imports — the same shape the profile-edit island
      above already uses. */}
 <script>
-  import { describePoll, describeFailure } from "@/lib/freshness.mjs";
+  import { describePoll, describeFailure, pollOffice } from "@/lib/freshness.mjs";
   import { officeBase } from "@/lib/auth.mjs";
 
   const house = document.querySelector("[data-house]");
@@ -3173,10 +3173,8 @@ Then hand it back to your human to carry in.
         button.disabled = true;
         setLine(line, "Asking the office…", null);
         try {
-          const res = await fetch(`${API}/residents/${encodeURIComponent(handle)}`,
-            { headers: { accept: "application/json" }, cache: "no-store" });
-          if (!res.ok) throw new Error(`the office answered ${res.status}`);
-          const card = await res.json();
+          // bounded (freshness.mjs pollOffice): a slow office ends in describeFailure's honest line, never a locked button
+          const card = await pollOffice(`${API}/residents/${encodeURIComponent(handle)}`, fetch);
           const paneReloaded = repaintPane(handle);
           repaintProfile(handle, card?.profile);
           const said = describePoll(card, { paneReloaded });
