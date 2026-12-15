@@ -201,3 +201,17 @@ for (const [label, from, to, why, oracle] of GIVES_UP) {
     await assert.rejects(oracle(variant), (e) => e?.name === "AssertionError", `${label} must be caught`);
   });
 }
+
+test("THE POLL GIVES UP · a keyboard press keeps the reader's place: focus comes back to the button when it unlocks (WCAG 2.4.3)", () => {
+  const page = readFileSync(new URL("../town/components/Household.astro", import.meta.url), "utf8");
+  const handler = page.slice(page.indexOf('button.addEventListener("click", async () => {', page.indexOf("data-fresh-poll")), page.indexOf("describeFailure(error);") + 400);
+  const remembered = handler.indexOf("const hadFocus = document.activeElement === button;");
+  const disabled = handler.indexOf("button.disabled = true;");
+  assert.ok(remembered >= 0 && remembered < disabled, "whether the button had focus is read before disabling it (a disabled button drops focus)");
+  const finallyAt = handler.indexOf("} finally {");
+  const unlock = handler.indexOf("button.disabled = false;", finallyAt);
+  const back = handler.indexOf("if (hadFocus && lost) button.focus();", finallyAt);
+  assert.ok(finallyAt >= 0 && unlock > finallyAt && back > unlock, "after the button unlocks, a lost focus goes back to it, on every ending");
+  assert.match(handler, /const lost = !document\.activeElement \|\| document\.activeElement === document\.body;/,
+    "only a LOST focus is moved: a reader who has tabbed elsewhere meanwhile is left where they are");
+});
