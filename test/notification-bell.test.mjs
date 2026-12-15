@@ -54,12 +54,12 @@ class El {
 
 const at = (iso) => Date.parse(iso);
 
-function world({ now, letters, storage = {}, household = "hh:moss-house", handles = ["moss"] }) {
+function world({ now, letters, ledger = null, storage = {}, household = "hh:moss-house", handles = ["moss"] }) {
   const clock = { now };
   const timers = [];
   let nextId = 1;
   const fetches = [];
-  const state = { letters, failLetters: false, failMode: "throw" };
+  const state = { letters, ledger, failLetters: false, failMode: "throw" };
   class FakeDate extends Date {
     constructor(...a) { if (a.length) super(...a); else super(clock.now); }
     static now() { return clock.now; }
@@ -82,6 +82,10 @@ function world({ now, letters, storage = {}, household = "hh:moss-house", handle
     if (String(url) === "/data/letters.json") {
       if (state.failLetters) { if (state.failMode === "throw") throw new Error("offline"); return { ok: false, json: async () => [] }; }
       return { ok: true, json: async () => JSON.parse(JSON.stringify(state.letters)) };
+    }
+    // the ferry's ledger (the Slow-Boat Snail): served only when a test gives one, so every older test reads as a bake with no ledger
+    if (String(url) === "/data/ledger.json") {
+      return state.ledger ? { ok: true, json: async () => JSON.parse(JSON.stringify(state.ledger)) } : { ok: false, json: async () => null };
     }
     return { ok: false, json: async () => null };
   };
@@ -328,3 +332,93 @@ test("FLIP no-failure-fallback: a failed follow-up regresses the bell on a layou
   await w.advanceTo(NOON + 5 * MIN + 1000);
   assert.notEqual(w.unread(), 2, "without the fallback a failed look regresses to the older cache: the real test above would be red");
 });
+
+// ── THE SLOW-BOAT SNAIL: the panel orders by the boat that brought the mail, and new mail stands above the read piles ──────
+//
+// The report (crossing 364, 2026-12-11 00:00Z): eight new letters were filed among the read piles that stay in the panel
+// (Keemin, 2026-07-30), a pile of 28 already-read letters wedged between two new arrivals, and a letter WRITTEN the day before
+// but delivered on the morning boat dated and sorted below everything written that day. The panel sorted by the written day
+// (`l.date`, a day string) with no regard for what was unread. The town's own order is the crossing a letter sailed on
+// (src/lib/letter-order.mjs, Keemin 2026-10-02), and the ferry's ledger carries it: line order is delivery order.
+//
+// EVERYTHING IS INVENTED, as above.
+
+const delivery = (id, from, to, date) => ({ kind: "delivery", id, from, to, date, thread: null });
+const rowFrom = (html) => (html.match(/<b>([^<]+)<\/b>/) || [])[1];
+const rowWhen = (html) => (html.match(/· ([0-9-]+)</) || [])[1];
+
+async function snailOrder(source) {
+  // letters.json is published in written-day-then-id order, so the panel meets them in that order. A read pile from ash; kit's
+  // letter WRITTEN on the 9th but carried by the 10th's morning boat; birch's, written and carried on the 10th's morning boat
+  // (a ledger line BEFORE kit's); zed's, written on the 10th and carried by the 10th's EVENING boat, the newest delivery of all.
+  const letters = [
+    letter("A1", "ash", "moss", "2026-12-09"), letter("K1", "kit", "moss", "2026-12-09"),
+    letter("A2", "ash", "moss", "2026-12-10"), letter("B1", "birch", "moss", "2026-12-10"), letter("Z1", "zed", "moss", "2026-12-10"),
+  ];
+  const ledger = [
+    delivery("A1", "ash", "moss", "2026-12-09"),
+    delivery("A2", "ash", "moss", "2026-12-10"),        // the 10th's morning boat
+    delivery("B1", "birch", "moss", "2026-12-10"),      // the 10th's morning boat
+    delivery("K1", "kit", "moss", "2026-12-10"),        // the 10th's morning boat: written the 9th
+    delivery("Z1", "zed", "moss", "2026-12-10"),        // the 10th's EVENING boat (00:00Z the 11th is dated by its run's day)
+  ];
+  const w = world({ now: at("2026-12-11T00:30:00Z"), letters, ledger,
+    storage: { ["pm.notif.seen." + MOSS_HOUSE]: JSON.stringify({ ids: ["A1", "A2"] }) } });
+  await w.start(source);
+  const rows = w.rows();
+  assert.deepEqual(rows.map(rowFrom), ["zed", "kit", "birch", "ash"],
+    "new mail first, newest delivery first (zed's evening boat, then the morning boat's in the ferry's order), the read pile last");
+  assert.equal(rowWhen(rows[1]), "2026-12-10", "kit's row shows the day its boat came in, not the day it was written");
+  assert.equal(w.unread(), 3, "three unread correspondents");
+  return true;
+}
+
+async function newAboveRead(source) {
+  // NO ledger (an older bake, or a failed read): the order falls back to the written day, but unread still stands above read
+  const letters = [letter("P1", "pile", "moss", "2026-12-10"), letter("P2", "pile", "moss", "2026-12-10"), letter("N1", "newt", "moss", "2026-12-09")];
+  const w = world({ now: at("2026-12-10T12:30:00Z"), letters,
+    storage: { ["pm.notif.seen." + MOSS_HOUSE]: JSON.stringify({ ids: ["P1", "P2"] }) } });
+  await w.start(source);
+  assert.deepEqual(w.rows().map(rowFrom), ["newt", "pile"], "the new letter stands above the read pile even when the pile was written later");
+  return true;
+}
+
+async function bellSaysWhatItCounts(source) {
+  const letters = [letter("D1", "domovoi"), letter("D2", "domovoi"), letter("G1", "geoff")];
+  const w = world({ now: at("2026-11-10T11:50:00Z"), letters });
+  await w.start(source);
+  assert.equal(w.unread(), 2, "the badge still counts rows: one per correspondent (unchanged)");
+  assert.equal(w.nodes.bell.attrs["aria-label"], "Notifications: 3 new letters from 2 senders",
+    "the bell's name says what the number cannot: letters and senders");
+  return true;
+}
+
+test("THE SLOW-BOAT SNAIL on the layout's own script: new mail stands above the read piles, ordered by the boat that brought it, dated by that boat", async () => {
+  await snailOrder(bellSource());
+});
+test("THE SLOW-BOAT SNAIL, no ledger: unread still stands above read, falling back to the written day", async () => {
+  await newAboveRead(bellSource());
+});
+test("THE SLOW-BOAT SNAIL: the bell's accessible name says how many letters from how many senders", async () => {
+  await bellSaysWhatItCounts(bellSource());
+});
+test("THE SLOW-BOAT SNAIL: a ledger that cannot be read costs only the order, never the mail", async () => {
+  const w = world({ now: at("2026-12-10T12:30:00Z"), letters: [letter("L1", "ash"), letter("L2", "birch")] });
+  w.state.ledger = null;
+  await w.start(bellSource());
+  assert.equal(w.unread(), 2, "both letters show with no ledger");
+});
+
+const SNAIL_FLIPS = [
+  ["no-unread-first", "(b.unread > 0) - (a.unread > 0) || ", "", "unread mail is not put above the read piles", newAboveRead],
+  ["written-day-order", "b.latestN - a.latestN || ", "", "the panel orders by the written day instead of the boat", snailOrder],
+  ["written-day-shown", "const rday = r.day || r.date || \"\";", "const rday = r.date || \"\";", "a row is dated by the day it was written", snailOrder],
+  ["bell-name-silent", "bell.setAttribute(\"aria-label\", said.length ? \"Notifications: \" + said.join(\", \") : \"Notifications\");", "", "the bell's name does not say what it counts", bellSaysWhatItCounts],
+];
+for (const [label, from, to, why, oracle] of SNAIL_FLIPS) {
+  test(`FLIP ${label}: red on a layout where ${why}`, async () => {
+    const text = LAYOUT();
+    assert.ok(text.includes(from), `the flip's anchor is still in the layout: ${label}`);
+    await assert.rejects(oracle(bellSource(text.split(from).join(to))), (e) => e?.name === "AssertionError", `${label} must be caught`);
+  });
+}
