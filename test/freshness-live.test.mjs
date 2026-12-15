@@ -25,6 +25,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 
 import { describePoll, describeFailure, movedFields, PAPER_LABEL, TENSE_PHRASE } from "../src/lib/freshness.mjs";
 
@@ -153,4 +154,11 @@ test("THE ALL-CLEAR CICADA · a poll that found movement is unchanged (it names 
   const said = describePoll(stamp({ home: { tense: "written", act: "home" } }), { paneReloaded: false });
   assert.equal(said.cls, "warn");
   assert.doesNotMatch(said.text, /nothing has moved/);
+});
+
+test("THE ALL-CLEAR CICADA · the poll's answer is a status message: a screen reader hears it without moving focus (WCAG 4.1.3)", () => {
+  const page = readFileSync(new URL("../town/components/Household.astro", import.meta.url), "utf8");
+  const line = page.match(/<p [^>]*data-fresh-line=\{t\.handle\}[^>]*>/);
+  assert.ok(line, "the poll's answer line is where this test expects it");
+  assert.match(line[0], /role="status"/, "the line that says what the poll found is announced, not only drawn");
 });
