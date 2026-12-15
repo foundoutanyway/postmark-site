@@ -88,10 +88,16 @@ export function describePoll(card, { paneReloaded = false } = {}) {
 
   const moved = movedFields(freshness);
   if (!moved.length) {
+    // THE ALL-CLEAR SAYS WHAT IT LOOKED AT (the All-Clear Cicada). The office's freshness stamp covers a resident's PAPERS (the
+    // fields PAPER_LABEL names: card, home page, profile, window), and nothing else; the page around this line also shows letters
+    // (the received count, the bell), which reach it only with the next build. A bare "nothing has moved" read as an all-clear on
+    // the whole page, six minutes after a crossing had delivered eight letters the page did not have yet (2026-12-11, 00:06Z). So it names
+    // its papers and says, once, that letters are not part of the check. Less than its source, never other.
     const sha = typeof freshness.settled_as_of === "string" ? freshness.settled_as_of.slice(0, 8) : null;
     return {
-      text: "Polled just now — nothing has moved. The office is serving exactly what this page was built from"
-        + (sha ? ` (record ${sha}).` : "."),
+      text: "Polled just now — on their papers (card, home page, profile and window) nothing has moved. The office is serving exactly what this page was built from"
+        + (sha ? ` (record ${sha}).` : ".")
+        + " Letters aren't part of this check: new mail reaches this page when it is next rebuilt.",
       cls: "ok",
     };
   }

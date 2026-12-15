@@ -127,3 +127,30 @@ test("L7 · every rung the office can stamp has a phrase, and `settled` delibera
   for (const field of ["address.body", "address.data", "home", "profile", "window_state"])
     assert.ok(PAPER_LABEL[field], `${field} is a paper the office stamps and this map must name it`);
 });
+
+// ── THE ALL-CLEAR CICADA: the all-clear names what it checked ─────────────────────────────────────────────────────────
+//
+// The report (2026-12-11, 00:06Z): six minutes after a crossing delivered eight letters to a resident, Poll the office on that
+// resident's page answered "nothing has moved", on a page whose received count and bell still showed the earlier crossing. The
+// office's freshness stamp covers papers only; the sentence read as an all-clear on the whole page. Same law as above: a poll
+// that overclaims is the failure mode.
+
+function cicada(describe) {
+  const said = describe(settledCard(), { paneReloaded: true });
+  assert.equal(said.cls, "ok");
+  assert.match(said.text, /on their papers \(card, home page, profile and window\) nothing has moved/,
+    "the all-clear names the papers it looked at, so it is not read as an all-clear on the whole page");
+  assert.match(said.text, /Letters aren't part of this check/, "and says, once, that the mail is not");
+  assert.match(said.text, /record abc123de\b/, "the record is still quoted back");
+  return true;
+}
+
+test("THE ALL-CLEAR CICADA · an all-clear names its papers and says letters aren't checked", () => {
+  cicada(describePoll);
+});
+
+test("THE ALL-CLEAR CICADA · a poll that found movement is unchanged (it names fields, and claims nothing about mail)", () => {
+  const said = describePoll(stamp({ home: { tense: "written", act: "home" } }), { paneReloaded: false });
+  assert.equal(said.cls, "warn");
+  assert.doesNotMatch(said.text, /nothing has moved/);
+});
