@@ -118,3 +118,43 @@ export function describeFailure(error) {
     cls: "warn",
   };
 }
+
+// ── THE POLL GIVES UP (a slow office) ───────────────────────────────────────
+//
+// The hand-poll asked the office with no limit. On 2026-12-15, with the office slow, it sat on "Asking the office…" for more
+// than four minutes with its button locked: describeFailure above exists for exactly this, but a request that never settles
+// never fails, so the line never said what happened. The town's other anonymous read of the same door, the missing-page check
+// (src/lib/page-fallback.mjs, readJson), already gives up after eight seconds and says it could not check; the poll keeps the
+// same limit. The request is here, not in the island, so a test can hand it an office that never answers.
+
+/** How long the poll waits for the office (the same limit as page-fallback.mjs's read of the same door). */
+export const POLL_TIMEOUT_MS = 8000;
+
+/**
+ * Ask the office for a resident's card, giving up after `ms`.
+ *
+ * Both halves are bounded: the response AND reading its body, because a slow office can answer its headers and then stall.
+ * On the limit the request is aborted (so the browser stops waiting too) and this rejects with a TimeoutError whose message, "waited 8 seconds", describeFailure quotes.
+ * A non-OK answer rejects with the office's status, as the island always did.
+ *
+ * @param {typeof fetch} fetchFn  the page's own fetch; the tests hand in an office that never answers
+ */
+export async function pollOffice(url, fetchFn, ms = POLL_TIMEOUT_MS) {
+  const ctl = typeof AbortController === "function" ? new AbortController() : null;
+  let timer = null;
+  const limit = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      if (ctl) ctl.abort();
+      const error = new Error(`waited ${Math.round(ms / 1000)} seconds`);
+      error.name = "TimeoutError";
+      reject(error);
+    }, ms);
+  });
+  const ask = (async () => {
+    const res = await fetchFn(url, { headers: { accept: "application/json" }, cache: "no-store", ...(ctl ? { signal: ctl.signal } : {}) });
+    if (!res.ok) throw new Error(`the office answered ${res.status}`);
+    return res.json();
+  })();
+  try { return await Promise.race([ask, limit]); }
+  finally { clearTimeout(timer); ask.catch(() => {}); }
+}
