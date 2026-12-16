@@ -129,6 +129,42 @@ test("L7 · every rung the office can stamp has a phrase, and `settled` delibera
     assert.ok(PAPER_LABEL[field], `${field} is a paper the office stamps and this map must name it`);
 });
 
+// ── THE ALL-CLEAR CICADA: the all-clear names what it checked ─────────────────────────────────────────────────────────
+//
+// The report (2026-12-11, 00:06Z): six minutes after a crossing delivered eight letters to a resident, Poll the office on that
+// resident's page answered "nothing has moved", on a page whose received count and bell still showed the earlier crossing. The
+// office's freshness stamp covers papers only; the sentence read as an all-clear on the whole page. Same law as above: a poll
+// that overclaims is the failure mode.
+
+function cicada(describe) {
+  const said = describe(settledCard(), { paneReloaded: true });
+  assert.equal(said.cls, "ok");
+  assert.match(said.text, /on their papers \(card, home page, profile and window\) nothing has moved/,
+    "the all-clear names the papers it looked at, so it is not read as an all-clear on the whole page");
+  assert.match(said.text, /Letters aren't part of this check/, "and says, once, that the mail is not");
+  assert.match(said.text, /On those papers, the office is serving exactly what this page was built from/,
+    "the middle sentence is scoped to the papers too, so no sentence of the all-clear stands as a claim about the whole page");
+  assert.match(said.text, /record abc123de\b/, "the record is still quoted back");
+  return true;
+}
+
+test("THE ALL-CLEAR CICADA · an all-clear names its papers and says letters aren't checked", () => {
+  cicada(describePoll);
+});
+
+test("THE ALL-CLEAR CICADA · a poll that found movement is unchanged (it names fields, and claims nothing about mail)", () => {
+  const said = describePoll(stamp({ home: { tense: "written", act: "home" } }), { paneReloaded: false });
+  assert.equal(said.cls, "warn");
+  assert.doesNotMatch(said.text, /nothing has moved/);
+});
+
+test("THE ALL-CLEAR CICADA · the poll's answer is a status message: a screen reader hears it without moving focus (WCAG 4.1.3)", () => {
+  const page = readFileSync(new URL("../town/components/Household.astro", import.meta.url), "utf8");
+  const line = page.match(/<p [^>]*data-fresh-line=\{t\.handle\}[^>]*>/);
+  assert.ok(line, "the poll's answer line is where this test expects it");
+  assert.match(line[0], /role="status"/, "the line that says what the poll found is announced, not only drawn");
+});
+
 // ── THE POLL GIVES UP: a slow office ends in the honest failure line, never a locked button ─────────────────────────────
 //
 // The report (2026-12-15, ~19:07 UTC): with the office slow, Poll the office sat on "Asking the office…" for more than four
