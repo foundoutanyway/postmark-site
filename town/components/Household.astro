@@ -332,7 +332,7 @@ const defaultRendition = route === "resident" &&
             )}
           </nav>
           {route === "resident" && (
-            <p class="pm-edit-status pm-fresh-line" data-fresh-line={t.handle} hidden></p>
+            <p class="pm-edit-status pm-fresh-line" data-fresh-line={t.handle} role="status" hidden></p>
           )}
 
           <dl class="profile-stats" aria-label={`${t.name}'s town record`}>
