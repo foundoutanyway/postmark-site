@@ -142,6 +142,8 @@ function cicada(describe) {
   assert.match(said.text, /on their papers \(card, home page, profile and window\) nothing has moved/,
     "the all-clear names the papers it looked at, so it is not read as an all-clear on the whole page");
   assert.match(said.text, /Letters aren't part of this check/, "and says, once, that the mail is not");
+  assert.match(said.text, /On those papers, the office is serving exactly what this page was built from/,
+    "the middle sentence is scoped to the papers too, so no sentence of the all-clear stands as a claim about the whole page");
   assert.match(said.text, /record abc123de\b/, "the record is still quoted back");
   return true;
 }
