@@ -59,7 +59,7 @@ function world({ now, letters, ledger = null, storage = {}, household = "hh:moss
   const timers = [];
   let nextId = 1;
   const fetches = [];
-  const state = { letters, ledger, failLetters: false, failMode: "throw" };
+  const state = { letters, ledger, ledgerStall: null, failLetters: false, failMode: "throw" };
   class FakeDate extends Date {
     constructor(...a) { if (a.length) super(...a); else super(clock.now); }
     static now() { return clock.now; }
@@ -85,6 +85,13 @@ function world({ now, letters, ledger = null, storage = {}, household = "hh:moss
     }
     // the ferry's ledger (the Slow-Boat Snail): served only when a test gives one, so every older test reads as a bake with no ledger
     if (String(url) === "/data/ledger.json") {
+      // a ledger that stalls (Facet's review of #649): its answer never comes, or its headers come and its body never does; an abort
+      // ends either, as a real fetch's would
+      if (state.ledgerStall) {
+        const aborted = new Promise((_, no) => opts.signal?.addEventListener?.("abort", () => no(Object.assign(new Error("aborted"), { name: "AbortError" }))));
+        if (state.ledgerStall === "request") return aborted;
+        return { ok: true, json: () => aborted };
+      }
       return state.ledger ? { ok: true, json: async () => JSON.parse(JSON.stringify(state.ledger)) } : { ok: false, json: async () => null };
     }
     return { ok: false, json: async () => null };
@@ -92,7 +99,7 @@ function world({ now, letters, ledger = null, storage = {}, household = "hh:moss
   const setTimeoutFn = (fn, ms) => { const id = nextId++; timers.push({ id, at: clock.now + ms, fn }); return id; };
   const clearTimeoutFn = (id) => { const i = timers.findIndex((t) => t.id === id); if (i >= 0) timers.splice(i, 1); };
   const sandbox = { Date: FakeDate, document, window, localStorage, fetch: fetchFn, setTimeout: setTimeoutFn, clearTimeout: clearTimeoutFn,
-    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } }, console, JSON, Set, Map, Promise, Array, String, Number, Object, Math, Error };
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } }, AbortController, console, JSON, Set, Map, Promise, Array, String, Number, Object, Math, Error };
   const AS = { me: "https://office.test/api/me" };
   const flush = async () => { for (let i = 0; i < 12; i += 1) await new Promise((ok) => setImmediate(ok)); };
   return {
@@ -420,5 +427,50 @@ for (const [label, from, to, why, oracle] of SNAIL_FLIPS) {
     const text = LAYOUT();
     assert.ok(text.includes(from), `the flip's anchor is still in the layout: ${label}`);
     await assert.rejects(oracle(bellSource(text.split(from).join(to))), (e) => e?.name === "AssertionError", `${label} must be caught`);
+  });
+}
+
+// ── THE SLOW-BOAT SNAIL, Facet's review: a ledger that STALLS costs the order, never the mail ───────────────────────────────
+//
+// The review of #649 at 69e4508: `receivedMail` awaited the ledger with no deadline, so a ledger request (or its body) that never
+// finished withheld mail letters.json had already supplied. The ledger is now optional AND bounded: after LEDGER_WAIT_MS it is
+// aborted and the mail shows in the written-day fallback, new mail still above the read piles. Every office here is invented.
+
+async function ledgerStallShowsMail(source, stall) {
+  const letters = [letter("P1", "pile", "moss", "2026-12-10"), letter("N1", "newt", "moss", "2026-12-09")];
+  const w = world({ now: at("2026-12-10T12:30:00Z"), letters, ledger: [delivery("N1", "newt", "moss", "2026-12-10")],
+    storage: { ["pm.notif.seen." + MOSS_HOUSE]: JSON.stringify({ ids: ["P1"] }) } });
+  w.state.ledgerStall = stall;
+  await w.start(source);
+  await w.advanceTo(at("2026-12-10T12:30:00Z") + 60 * 1000);       // a minute of fake time, as the review measured
+  assert.equal(w.unread(), 1, `a ledger whose ${stall} stalls does not hold back the mail letters.json supplied`);
+  assert.equal(rowFrom(w.rows()[0]), "newt", "and the new letter still stands above the read pile, in the written-day fallback");
+  const ledgerAsk = w.fetches.find((f) => f.url === "/data/ledger.json");
+  assert.ok(ledgerAsk?.opts?.signal?.aborted, "the stalled ledger read was aborted, not left running");
+  return true;
+}
+
+test("THE SLOW-BOAT SNAIL · a ledger request that never answers costs only the order: the mail shows", async () => {
+  await ledgerStallShowsMail(bellSource(), "request");
+});
+test("THE SLOW-BOAT SNAIL · a ledger that answers its headers and then stalls costs only the order: the mail shows", async () => {
+  await ledgerStallShowsMail(bellSource(), "body");
+});
+test("THE SLOW-BOAT SNAIL · the ledger's wait is the town's limit for an optional read (8 seconds), and a prompt ledger still orders", async () => {
+  assert.match(LAYOUT(), /const LEDGER_WAIT_MS = 8000;/);
+  await snailOrder(bellSource());
+});
+
+const STALL_FLIPS = [
+  ["ledger-unbounded", "new Promise((done) => { ledgerTimer = setTimeout(() => { if (ledgerCtl) ledgerCtl.abort(); done(null); }, LEDGER_WAIT_MS); }),", "", "the ledger is awaited with no limit", (src) => ledgerStallShowsMail(src, "request")],
+  ["ledger-body-unbounded", "            .then((r) => (r && r.ok ? r.json() : null)),", "            .then((r) => (r && r.ok ? { ok: true, json: r.json } : null)),\n            ", "the limit covers the ledger's answer but not its body", (src) => ledgerStallShowsMail(src, "body")],
+  ["ledger-not-aborted", "if (ledgerCtl) ledgerCtl.abort(); ", "", "the stalled ledger read is left running", (src) => ledgerStallShowsMail(src, "request")],
+];
+for (const [label, from, to, why, oracle] of STALL_FLIPS) {
+  test(`FLIP ${label}: red on a layout where ${why}`, async () => {
+    const text = LAYOUT();
+    assert.ok(text.includes(from), `the flip's anchor is still in the layout: ${label}`);
+    await assert.rejects(Promise.race([oracle(bellSource(text.split(from).join(to))), new Promise((_, no) => setTimeout(() => no(Object.assign(new Error("still waiting"), { name: "AssertionError" })), 5000))]),
+      (e) => e?.name === "AssertionError", `${label} must be caught`);
   });
 }

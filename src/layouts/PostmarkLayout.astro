@@ -793,6 +793,8 @@ const pageLists = railPageLists({ path: Astro.url.pathname, flags: navFlags(impo
       const seenBtn = root.querySelector("[data-notif-seen]");
 
       const MAIL_TTL = 30 * 60 * 1000; // ~one crossing's worth; the town's clock is the ferry, not the millisecond
+
+      const LEDGER_WAIT_MS = 8000;                          // the delivery-order read waits this long at most (the town's own limit for an optional read: page-fallback.mjs)
       // THE FERRY'S CROSSINGS AND THE BAKE (POS-991, postmark#4436). Mail is delivered at 00:00 and 12:00 UTC, but this bell
       // reads the site's BAKED letters.json, and a bake that carries a crossing's mail is published later, on the site's refresh
       // (the :10/:40 timer plus a build of minutes). Wright, 2026-11-10: "the published bake governs": after a crossing, while the
@@ -858,8 +860,15 @@ const pageLists = railPageLists({ path: Astro.url.pathname, flags: navFlags(impo
         // is written by the ferry one crossing at a time, so its line order is the delivery order and each delivery line carries
         // its run's day (src/lib/letter-order.mjs, Keemin 2026-10-02: a letter's place is the crossing it sailed on). Read beside
         // the letters, from the same bake; a ledger that cannot be read only costs the order, never the mail.
-        const ledgerP = fetch("/data/ledger.json", { headers: { accept: "application/json" }, ...(opts.force ? { cache: "no-cache" } : {}) })
-          .then((r) => (r && r.ok ? r.json() : null)).catch(() => null);
+        // OPTIONAL AND BOUNDED (Facet's review of #649): the ledger is waited on for at most LEDGER_WAIT_MS, its answer AND its body,
+        // then aborted, so a ledger that stalls costs the order and never holds back mail letters.json has already supplied.
+        const ledgerCtl = typeof AbortController === "function" ? new AbortController() : null;
+        let ledgerTimer = null;
+        const ledgerP = Promise.race([
+          fetch("/data/ledger.json", { headers: { accept: "application/json" }, ...(ledgerCtl ? { signal: ledgerCtl.signal } : {}), ...(opts.force ? { cache: "no-cache" } : {}) })
+            .then((r) => (r && r.ok ? r.json() : null)),
+          new Promise((done) => { ledgerTimer = setTimeout(() => { if (ledgerCtl) ledgerCtl.abort(); done(null); }, LEDGER_WAIT_MS); }),
+        ]).catch(() => null).finally(() => clearTimeout(ledgerTimer));
         let letters = [];
         try {
           const res = await fetch("/data/letters.json", { headers: { accept: "application/json" }, ...(opts.force ? { cache: "no-cache" } : {}) });
