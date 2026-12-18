@@ -219,7 +219,7 @@ test("3 · the live order: the token is stored before the page loads, the layout
   assert.equal(failed.querySelector("[data-card]").getAttribute("href"), `${STRIPE}?client_reference_id=keeping-ec2_g101`);
 });
 
-test("3 · a failed read is not an answer: the load answer paints the account, the re-ask on `pm:lens` fails (a 502, or a throw), and the Card keeps the account; a real sign-out still clears it (Wright's read of site #669)", async () => {
+test("3 · a failed read is not an answer, in either order: W, the load answer paints and the re-ask fails (a 502, or a throw); X, the re-ask fails first and the load answer lands after; the Card carries the account both ways, and a real sign-out still clears it (Wright's read and Truey's re-read 2 of site #669)", async () => {
   const tick = () => new Promise((r) => setTimeout(r, 0));
   const household = { verified_github: { id: 101 }, fund_holder: { name: "The Harbor" } };
   for (const failure of ["502", "throw"]) {
@@ -248,6 +248,22 @@ test("3 · a failed read is not an answer: the load answer paints the account, t
     assert.equal(answers.length, 2, "a sign-out asks nothing");
     assert.equal(doc.querySelector("[data-card]").getAttribute("href"), `${STRIPE}?client_reference_id=keeping-ec2`, "a real sign-out clears the account");
   }
+
+  // Truey's order X: `pm:lens`, the re-ask fails first while the load ask is still in flight, then the load answer lands good
+  const doc = fundPage();
+  const heard = {};
+  doc.addEventListener = (ev, fn) => { (heard[ev] ??= []).push(fn); };
+  const storage = { getItem: () => JSON.stringify({ access_token: "tok", obtained: 1000, expires_in: 3600 }) };
+  const answers = [];
+  const mounted = mountFundFor(doc, { storage, fetchImpl: () => new Promise((resolve) => answers.push({ resolve })), api: "/api", now: 2000 });
+  for (const fn of heard["pm:lens"] ?? []) fn();
+  answers[1].resolve({ ok: false, status: 502 });
+  await tick();
+  assert.equal(pick(doc, "[data-for-when]", "signed-out").hidden, false, "nothing painted yet: the server-rendered signed-out row stands");
+  answers[0].resolve({ ok: true, json: async () => household });
+  await mounted;
+  await tick();
+  assert.equal(doc.querySelector("[data-card]").getAttribute("href"), `${STRIPE}?client_reference_id=keeping-ec2_g101`, "the good load answer paints after an earlier-landing failed re-ask");
 });
 
 // ── 4 ───────────────────────────────────────────────────────────────────────
