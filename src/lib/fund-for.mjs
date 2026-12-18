@@ -60,22 +60,39 @@ export function paintFundFor(doc, f, { stripeLink }) {
   for (const el of doc.querySelectorAll("[data-ledger-when]")) el.hidden = el.getAttribute("data-ledger-when") !== (f.account ? "household" : "outside");
 }
 
-/** Ask the office who is signed in, then paint. The signed-out row stands until it answers. */
-export async function mountFundFor(doc, { storage = globalThis.localStorage, fetchImpl = globalThis.fetch, api = officeBase(), now = Date.now() } = {}) {
+/**
+ * Ask the office who is signed in, then paint. The signed-out row stands until it answers.
+ *
+ * And ask again whenever the layout says the sign-in changed (postmark#5604). The layout
+ * finishes a sign-in on its own clock: it exchanges the code, stores the token, reads /me,
+ * and only then sends `pm:lens`. A page that asked once at load could ask before the token
+ * was there, and then stood "signed out" beside a live Card link carrying no account, so a
+ * signed-in payer's gift was filed as an outside gift. The stake island already listens for
+ * `pm:lens`; the row now does too, and a sign-out repaints it as signed out the same way.
+ * An answer that arrives after a newer question is dropped, so the row shows the last word.
+ */
+export async function mountFundFor(doc, { storage = globalThis.localStorage, fetchImpl = globalThis.fetch, api = officeBase(), now } = {}) {
   const row = doc.querySelector("[data-fund-for]");
   if (!row) return null;
   const stripeLink = row.getAttribute("data-stripe");
   const signin = row.querySelector("[data-for-signin]");
   signin?.addEventListener("click", () => doc.querySelector("[data-auth-signin]")?.click());
-  const t = freshToken(storage, now);
-  let me = null;
-  if (t) {
-    try {
-      const r = await fetchImpl(`${api}/me`, { headers: { accept: "application/json", authorization: `Bearer ${t.access_token}` } });
-      if (r.ok) me = await r.json();
-    } catch { /* unreachable: the row stays signed out, and the rails stay outside gifts */ }
-  }
-  const f = fundFor(me);
-  paintFundFor(doc, f, { stripeLink });
-  return f;
+  let asked = 0;
+  const check = async () => {
+    const mine = ++asked;
+    const t = freshToken(storage, now ?? Date.now());
+    let me = null;
+    if (t) {
+      try {
+        const r = await fetchImpl(`${api}/me`, { headers: { accept: "application/json", authorization: `Bearer ${t.access_token}` } });
+        if (r.ok) me = await r.json();
+      } catch { /* unreachable: the row stays signed out, and the rails stay outside gifts */ }
+    }
+    if (mine !== asked) return null;
+    const f = fundFor(me);
+    paintFundFor(doc, f, { stripeLink });
+    return f;
+  };
+  doc.addEventListener?.("pm:lens", () => { check(); });
+  return check();
 }

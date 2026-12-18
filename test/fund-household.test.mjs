@@ -134,6 +134,52 @@ test("3 · the page asks GET /me with the layout's token, and asks nothing witho
   assert.equal(pressed, 1, "the row's sign-in presses the layout's own");
 });
 
+test("3 · a sign-in that lands after the page loads repaints the row and the card on `pm:lens`, and a newer answer is never overwritten by an older one (postmark#5604)", async () => {
+  const doc = fundPage();
+  const heard = {};
+  doc.addEventListener = (ev, fn) => { (heard[ev] ??= []).push(fn); };
+  const lens = async () => { for (const fn of heard["pm:lens"] ?? []) fn(); await new Promise((r) => setTimeout(r, 0)); };
+  let token = null;
+  const storage = { getItem: () => (token ? JSON.stringify(token) : null) };
+  const answers = [];
+  const fetchImpl = (url, init) => new Promise((resolve) => answers.push({ auth: init.headers.authorization, resolve }));
+  const me = (body) => ({ ok: true, json: async () => body });
+
+  // the page loads before the layout has stored the token: signed out, the bare pot, and nothing asked
+  const first = await mountFundFor(doc, { storage, fetchImpl, api: "/api", now: 2000 });
+  assert.equal(first.state, "signed-out");
+  assert.equal(answers.length, 0);
+  assert.ok((heard["pm:lens"] ?? []).length === 1, "the row listens for the layout's sign-in event");
+  assert.equal(doc.querySelector("[data-card]").getAttribute("href"), `${STRIPE}?client_reference_id=keeping-ec2`);
+
+  // the layout finishes the sign-in and says so: the row asks again and the card carries the account
+  token = { access_token: "tok", obtained: 1000, expires_in: 3600 };
+  await lens();
+  assert.equal(answers.length, 1);
+  assert.equal(answers[0].auth, "Bearer tok");
+  answers[0].resolve(me({ verified_github: { id: 101 }, fund_holder: { name: "The Harbor" } }));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(doc.querySelector("[data-for-name]").textContent, "The Harbor");
+  assert.equal(pick(doc, "[data-for-when]", "household").hidden, false);
+  assert.equal(doc.querySelector("[data-card]").getAttribute("href"), `${STRIPE}?client_reference_id=keeping-ec2_g101`, "a card gift now carries the account");
+
+  // two events in a row, answered out of order: the newer answer stands
+  await lens();
+  await lens();
+  answers[2].resolve(me({ verified_github: { id: 101 }, fund_holder: { name: "The Harbor" } }));
+  await new Promise((r) => setTimeout(r, 0));
+  answers[1].resolve(me(null));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(doc.querySelector("[data-card]").getAttribute("href"), `${STRIPE}?client_reference_id=keeping-ec2_g101`, "the older answer is dropped");
+
+  // a sign-out: the layout removes the token and sends the event; the row goes back to signed out, asking nothing
+  token = null;
+  await lens();
+  assert.equal(answers.length, 3);
+  assert.equal(pick(doc, "[data-for-when]", "signed-out").hidden, false);
+  assert.equal(doc.querySelector("[data-card]").getAttribute("href"), `${STRIPE}?client_reference_id=keeping-ec2`);
+});
+
 // ── 4 ───────────────────────────────────────────────────────────────────────
 
 test("4 · nothing on the fund page asks the payer to type a handle; the stale card note is gone", () => {
