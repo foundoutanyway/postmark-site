@@ -72,6 +72,10 @@ export function paintFundFor(doc, f, { stripeLink }) {
  * An answer is dropped only once a newer answer has painted, so an older answer never
  * overwrites a newer one, and the row's own load answer still paints when the layout's
  * `pm:lens` has already sent it asking again (Truey's review of site #669).
+ * A failed read is not an answer: when a fresh token was sent and the read failed (not ok, or
+ * a throw), it never repaints over an answer already painted, so a good load answer survives
+ * a failed re-ask. The row paints signed out only with no fresh token (a real sign-out), or
+ * when nothing has painted yet (Wright's read of site #669).
  */
 export async function mountFundFor(doc, { storage = globalThis.localStorage, fetchImpl = globalThis.fetch, api = officeBase(), now } = {}) {
   const row = doc.querySelector("[data-fund-for]");
@@ -83,14 +87,15 @@ export async function mountFundFor(doc, { storage = globalThis.localStorage, fet
   const check = async () => {
     const mine = ++asked;
     const t = freshToken(storage, now ?? Date.now());
-    let me = null;
+    let me = null, failed = false;
     if (t) {
       try {
         const r = await fetchImpl(`${api}/me`, { headers: { accept: "application/json", authorization: `Bearer ${t.access_token}` } });
-        if (r.ok) me = await r.json();
-      } catch { /* unreachable: the row stays signed out, and the rails stay outside gifts */ }
+        if (r.ok) me = await r.json(); else failed = true;
+      } catch { failed = true; /* unreachable: nothing painted yet, the row stays signed out and the rails stay outside gifts */ }
     }
     if (mine < painted) return null;
+    if (failed && painted) return null; // a failed read never takes a painted answer away
     painted = mine;
     const f = fundFor(me);
     paintFundFor(doc, f, { stripeLink });
