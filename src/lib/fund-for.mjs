@@ -63,13 +63,15 @@ export function paintFundFor(doc, f, { stripeLink }) {
 /**
  * Ask the office who is signed in, then paint. The signed-out row stands until it answers.
  *
- * And ask again whenever the layout says the sign-in changed (postmark#5604). The layout
- * finishes a sign-in on its own clock: it exchanges the code, stores the token, reads /me,
- * and only then sends `pm:lens`. A page that asked once at load could ask before the token
- * was there, and then stood "signed out" beside a live Card link carrying no account, so a
- * signed-in payer's gift was filed as an outside gift. The stake island already listens for
- * `pm:lens`; the row now does too, and a sign-out repaints it as signed out the same way.
- * An answer that arrives after a newer question is dropped, so the row shows the last word.
+ * And ask again whenever the layout says the sign-in changed (postmark#5604). The layout reads
+ * /me itself and sends `pm:lens` when its answer lands, and again on a sign-out. A page that
+ * asked once at load stood "signed out" for good beside a live Card link carrying no account
+ * whenever the row's own /me failed while the layout's succeeded, so a signed-in payer's gift
+ * was filed as an outside gift; and a sign-out on the page left the account on the Card. The
+ * stake island already listens for `pm:lens`; the row now does too.
+ * An answer is dropped only once a newer answer has painted, so an older answer never
+ * overwrites a newer one, and the row's own load answer still paints when the layout's
+ * `pm:lens` has already sent it asking again (Truey's review of site #669).
  */
 export async function mountFundFor(doc, { storage = globalThis.localStorage, fetchImpl = globalThis.fetch, api = officeBase(), now } = {}) {
   const row = doc.querySelector("[data-fund-for]");
@@ -77,7 +79,7 @@ export async function mountFundFor(doc, { storage = globalThis.localStorage, fet
   const stripeLink = row.getAttribute("data-stripe");
   const signin = row.querySelector("[data-for-signin]");
   signin?.addEventListener("click", () => doc.querySelector("[data-auth-signin]")?.click());
-  let asked = 0;
+  let asked = 0, painted = 0;
   const check = async () => {
     const mine = ++asked;
     const t = freshToken(storage, now ?? Date.now());
@@ -88,7 +90,8 @@ export async function mountFundFor(doc, { storage = globalThis.localStorage, fet
         if (r.ok) me = await r.json();
       } catch { /* unreachable: the row stays signed out, and the rails stay outside gifts */ }
     }
-    if (mine !== asked) return null;
+    if (mine < painted) return null;
+    painted = mine;
     const f = fundFor(me);
     paintFundFor(doc, f, { stripeLink });
     return f;
