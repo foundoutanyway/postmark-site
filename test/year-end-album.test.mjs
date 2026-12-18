@@ -162,6 +162,40 @@ test("PIN the board draws the book from yearEndAlbum alone, as a photo album wit
   assert.match(page, /\.pin-album \{ width: min\(100%, 21em\);/, "it fits a phone's column");
 });
 
+// UI-90 (Darko, 13 December 2026: "the book itself for a little light at year's end isn't clickable on the corkboard"; his ruling of
+// 23 November, CORE-163/b: a book "that takes you straight to the event and the gallery"). A TEXT PIN, the weakest instrument: it reads the
+// styles that stretch the title's link over the whole book, never a click. The behavioural reader is the click receipt on the pull request
+// (real Chromium on a built page, desktop and phone, elementFromPoint at the cover's centre); site CI runs no browser.
+test("PIN UI-90: the whole book is the way in: the title's link is stretched over the book, the foot sits above it, the clip lets a click through", () => {
+  const page = read("town", "pages", "bulletin", "index.astro");
+  const styles = (page.match(/<style[^>]*>([\s\S]*?)<\/style>/g) ?? []).join("\n");
+  const css = styles.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.ok(styles.length > css.length && css.includes(".album {"), "the comment strip ate comments, not the rules");
+  const rule = (sel) => {
+    const literal = sel.replace(/[.*+?^$()|[\]\\{}]/g, (c) => "\\" + c);
+    const at = css.split(new RegExp("(?:^|\\n)\\s*" + literal + "\\s*\\{"));
+    assert.equal(at.length, 2, `one rule for ${sel} alone`);
+    return at[1].slice(0, at[1].indexOf("}"));
+  };
+  const stretch = rule(".album-title::after");
+  assert.match(stretch, /content:\s*""/, "the title's link carries a layer");
+  assert.match(stretch, /position:\s*absolute/);
+  const inset = /inset:\s*([^;]+);/.exec(stretch)?.[1].trim().split(/\s+/) ?? [];
+  assert.equal(inset.length, 4, "the layer names all four edges");
+  const [top, right, bottom, left] = inset.map((v) => Number.parseFloat(v));
+  assert.ok(top === 0 && left === 0 && right <= 0 && bottom <= 0,
+    `the layer fills its containing box, the book, and reaches out only to the pages beside and below the cover (inset ${inset.join(" ")})`);
+  const layer = Number(/z-index:\s*(\d+)/.exec(stretch)?.[1]);
+  assert.ok(layer >= 1, "the layer lies over the snapshot and the cloth, which are positioned");
+  assert.match(rule(".piece"), /position:\s*relative/, "the book (a .piece) is the positioned box the layer fills");
+  assert.doesNotMatch(rule(".album-title"), /position:/, "the title itself is NOT positioned, or the layer would cover only the title's line");
+  const foot = rule(".album-foot");
+  assert.match(foot, /position:\s*relative/, "the foot is positioned");
+  assert.ok(Number(/z-index:\s*(\d+)/.exec(foot)?.[1]) > layer, "and above the layer, so it still opens the gallery");
+  assert.match(rule(".album-clip"), /pointer-events:\s*none/, "the clip over the book's head lets a click through to the book");
+  assert.match(rule(".album-title:focus-visible::after"), /outline:\s*2px solid/, "the keyboard's ring goes round the whole book");
+});
+
 const built = join(ROOT, "dist-town", "bulletin", "index.html");
 test("BUILT: the board carries the book exactly when the build's own data and clock say so",
   { skip: existsSync(built) ? false : "no built pages (dist-town/)" }, () => {
