@@ -718,18 +718,22 @@ for (const [how, width, height] of [["mouse", 1440, 900], ["touch", 390, 844]]) 
       await press(p, `document.querySelector("[data-say-send]")`, how, "Speak");
       await p.until(`!document.querySelector("[data-say-bounce]").hidden`, "the refusal");
       await shot1622(p, `refused-${width}`);
+      // both states are read first and judged after, so a red names each finding the testers made
       const refused = await p.evalJs(BOUNCE);
-      // CAN FAIL (1): the office's own words for this case are what the testers saw
-      assert.match(refused.b, /^(Moss Tern|moss-tern) isn't in this room\.$/, "the checklist's words, naming the resident spoken from");
-      assert.equal(refused.all.includes("is not in a conversation you can hear"), false, "in place of the office's words");
-      assert.equal(state.said.length, 1); assert.equal(state.said[0].reply_to, 61004, "the say carried the reply");
-      assert.equal(await p.evalJs(`document.querySelector("[data-say-reply]").hidden`), false, "the reply is still chosen: nothing was said");
-      assert.equal(await p.evalJs(`document.querySelector("[data-say-text]").value`), "is anyone still at the Swallets?", "and the draft is kept");
+      const stillChosen = !(await p.evalJs(`document.querySelector("[data-say-reply]").hidden`));
+      const draftKept = await p.evalJs(`document.querySelector("[data-say-text]").value`);
       await press(p, `document.querySelector("[data-say-reply-clear]")`, how, "Clear");
       await p.until(`${BOX}.parentElement.matches("main")`, "Clear sends the box home");
       await shot1622(p, `cleared-${width}`);
+      const cleared = await p.evalJs(BOUNCE);
+      // CAN FAIL (1): the office's own words for this case are what the testers saw
+      assert.match(refused.b, /^(Moss Tern|moss-tern) isn't in this room\.$/, `the checklist's words, naming the resident spoken from (showed: ${refused.b})`);
+      assert.equal(refused.all.includes("is not in a conversation you can hear"), false, "in place of the office's words");
+      assert.equal(state.said.length, 1); assert.equal(state.said[0].reply_to, 61004, "the say carried the reply");
+      assert.equal(stillChosen, true, "the reply is still chosen: nothing was said");
+      assert.equal(draftKept, "is anyone still at the Swallets?", "and the draft is kept");
       // CAN FAIL (2): the refusal outlived the reply it was about
-      assert.deepEqual(await p.evalJs(BOUNCE), { shown: false, b: "", all: "" }, "the refusal went with the reply");
+      assert.deepEqual(cleared, { shown: false, b: "", all: "" }, "the refusal went with the reply");
       assert.equal(await p.evalJs(`document.querySelector("[data-say-reply]").hidden`), true, "the reply is cleared");
       assert.equal(await p.evalJs(`document.querySelector("[data-say-text]").value`), "is anyone still at the Swallets?", "the draft came home with the box");
       NO_PRESENCE(state, "Reply, a refused say and Clear");
