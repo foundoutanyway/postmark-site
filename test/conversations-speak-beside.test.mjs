@@ -142,7 +142,9 @@ async function openPage(b, base, { hash = "", office, actAs = null, width = 1000
       if (a === "fail") { S("Fetch.failRequest", { requestId, errorReason: "ConnectionRefused" }).catch(() => {}); return; }
       if (a === "hang") return;          // an office that never answers this request
 
-      S("Fetch.fulfillRequest", { requestId, responseCode: a.status, responseHeaders: [{ name: "content-type", value: "application/json" }, { name: "access-control-allow-origin", value: "*" }], body: Buffer.from(JSON.stringify(a.body)).toString("base64") }).catch(() => {});
+      // `raw` is an answer that isn't the office's JSON (a gateway's page), sent as it is
+      const type = a.raw !== undefined ? "text/html" : "application/json", text = a.raw !== undefined ? a.raw : JSON.stringify(a.body);
+      S("Fetch.fulfillRequest", { requestId, responseCode: a.status, responseHeaders: [{ name: "content-type", value: type }, { name: "access-control-allow-origin", value: "*" }], body: Buffer.from(text).toString("base64") }).catch(() => {});
     });
   };
   b.listeners.push(listener);
@@ -212,6 +214,9 @@ function makeOffice(state) {
       // `sayGate`, a promise, holds the answer until the test releases it
       const replyRefusal = state.refuseH2 && b.reply_to != null ? { status: 422, body: { spoke: false, error: "bounce", code: 422, defect: `say ${b.reply_to} is not in a conversation you can hear from where you stand`, hint: `a reply answers a say in an open conversation within earshot of you, and joins that conversation (call 21): walk back within earshot of it, or read it with say { circle: ${b.reply_to} }` } }
         : state.refuseClosed && b.reply_to != null ? { status: 422, body: { spoke: false, error: "bounce", code: 422, defect: `say ${b.reply_to} is in a conversation that has closed`, hint: `that conversation has closed, and a reply cannot reopen it. Say it fresh, with no reply_to, and it starts or joins a conversation where you are. The closed one is still there to read: say { circle: ${b.reply_to} }` } }
+        // and two that are about the SAY, not the reply: an ordinary refusal, and a gateway's 502 that isn't the office's JSON
+        : state.refuseSay ? { status: 422, body: { spoke: false, error: "bounce", code: 422, defect: "you just spoke", hint: "a voice every 15 seconds — try again in 9s" } }
+        : state.gateway502 ? { status: 502, raw: "<html><body><h1>502 Bad Gateway</h1></body></html>" }
         : null;
       if (replyRefusal) return state.sayGate ? state.sayGate.then(() => replyRefusal) : replyRefusal;
       if (state.refuseRoom && b.reply_to != null) return { status: 422, body: { spoke: false, error: "bounce", code: 422, defect: `say ${b.reply_to} is not in the room you are speaking into`, hint: "a reply must come from the same room as the say it answers (call 21)" } };
@@ -795,5 +800,53 @@ test("POS-1622: a refusal never lands on a reply it wasn't about (cleared or rep
     await sendSay(p, "   ");
     await p.until(`document.querySelector("[data-say-bounce] b")?.textContent === "nothing to say yet"`, "the empty refusal");
     NO_PRESENCE(state, "replies refused, cleared and replaced");
+  } finally { await p.close(); }
+});
+
+// Truey's independent read of 12185776, Finding 1: the in-flight guard dropped EVERY refusal once the reply changed, an unrelated one too. A
+// refusal about the say (an ordinary one, or a gateway's 502 that isn't the office's JSON) is still shown when it lands, whatever happened to the
+// reply meanwhile, and it belongs to no reply: Clear neither takes it nor owns it.
+test("POS-1622: a refusal about the SAY, not the reply, still shows after Clear or another Reply in flight, and Clear doesn't take it", async () => {
+  const { b, base } = await boot();
+  const state = { live: [thread()] };
+  const p = await openPage(b, base, { office: makeOffice(state), actAs: "moss-tern" });
+  // the say's answer is held until released, whatever it is
+  const hold = () => { let open; state.sayGate = new Promise((r) => { open = r; }); return () => { state.sayGate = null; open(); }; };
+  const reply = (id) => p.evalJs(`${ROW(id)}.querySelector("[data-reply]").click(); true`);
+  const RAW = "the office said no (502)";
+  try {
+    await p.until(SAY, "the speak box");
+    await asHuman(p);
+    await p.until(`${BESIDE}.send`, "the shoulder");
+    await OPEN(p);
+    await p.until(`!!${ROW(61004)}?.querySelector("[data-reply]")`, "Reply on the lines");
+    for (const [kind, setup, words] of [["an ordinary refusal", () => { state.refuseSay = true; state.gateway502 = false; }, "you just spoke"],
+      ["a gateway's 502 that isn't the office's JSON", () => { state.refuseSay = false; state.gateway502 = true; }, RAW]]) {
+      setup();
+      for (const [change, act] of [["Clear", () => p.evalJs(`document.querySelector("[data-say-reply-clear]").click(); true`)], ["another Reply", () => reply(61002)]]) {
+        const release = hold();
+        await reply(61004);
+        await p.evalJs(`document.querySelector("[data-say-text]").value = "held: ${kind}, ${change}"; true`);
+        await p.evalJs(`document.querySelector("[data-say-form]").requestSubmit(); true`);
+        await p.until(`document.querySelector("[data-say-send]").disabled`, "the say out");
+        await act();
+        release();
+        await p.until(`!document.querySelector("[data-say-bounce]").hidden`, `${kind} after ${change}`);
+        assert.equal(await p.evalJs(`document.querySelector("[data-say-bounce] b").textContent`), words, `${kind}, ${change} in flight: still shown, in its own words`);
+        assert.equal(await p.evalJs(`document.querySelector("[data-say-text]").value`), `held: ${kind}, ${change}`, "the draft is kept");
+        // it belongs to no reply: a Clear (now, or of the reply chosen since) leaves it where it is
+        if (change === "another Reply") await p.evalJs(`document.querySelector("[data-say-reply-clear]").click(); true`);
+        else { await reply(61002); await p.evalJs(`document.querySelector("[data-say-reply-clear]").click(); true`); }
+        assert.equal(await p.evalJs(`document.querySelector("[data-say-bounce] b")?.textContent ?? null`), words, `${kind}: Clear doesn't take a refusal that isn't its reply's`);
+      }
+    }
+    // and with no reply change at all, a refusal about the say while a reply is chosen is still not the reply's: Clear leaves it
+    state.refuseSay = true; state.gateway502 = false;
+    await reply(61004);
+    await sendSay(p, "refused for the say, reply chosen");
+    await p.until(`document.querySelector("[data-say-bounce] b")?.textContent === "you just spoke"`, "the say's refusal");
+    await p.evalJs(`document.querySelector("[data-say-reply-clear]").click(); true`);
+    assert.equal(await p.evalJs(`document.querySelector("[data-say-bounce] b")?.textContent ?? null`), "you just spoke", "Clear leaves a refusal that is about the say");
+    NO_PRESENCE(state, "refusals about the say");
   } finally { await p.close(); }
 });

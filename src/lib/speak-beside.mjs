@@ -108,6 +108,16 @@ export function notInRoom(answer) {
     && /^say \d+ is not in (the room you are speaking into|a conversation you can hear from where you stand)$/.test(answer.defect.trim());
 }
 
+/**
+ * Is this the office's refusal OF THE REPLY itself, about the say `reply_to` named (POS-1622)? The out-of-earshot refusal (notInRoom) and the
+ * closed conversation's ("say N is in a conversation that has closed", src/circles.mjs § closedRoomRefusal), by their own words: the office's
+ * bounce carries no field naming its cause. Such a refusal belongs to the reply it was about. Any other refusal (a rate limit, a fault, an
+ * answer that isn't the office's JSON) is about the say, not the reply, and is never attached to one.
+ */
+export function replyRefused(answer) {
+  return notInRoom(answer) || (!!answer && typeof answer.defect === "string" && /^say \d+ is in a conversation that has closed$/.test(answer.defect.trim()));
+}
+
 /** Point 8's words, when the chosen resident is not where the say was said. */
 export function notHereWords(name) {
   return String(name ?? "") + " isn't in this room.";

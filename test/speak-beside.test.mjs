@@ -9,7 +9,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ACT_AS_KEY, actAsOf, placeAsk, placeOf, besidePlace, besideSentence, sayPayload, notInRoom, notHereWords } from "../src/lib/speak-beside.mjs";
+import { ACT_AS_KEY, actAsOf, placeAsk, placeOf, besidePlace, besideSentence, sayPayload, notInRoom, replyRefused, notHereWords } from "../src/lib/speak-beside.mjs";
 
 const RULED_3 = "3. The speak box says \"Speaking beside Kogane, in the Swallets\", with the resident's face, and lets you switch among your residents. It defaults to the World page's Act As choice, otherwise to the office's disclosed pick, shown before sending. It always sends `with`.";
 const RULED_5 = "5. Reply on any say opens the one speak box under that line, naming who you reply to, and sends `reply_to` with `with`.";
@@ -88,4 +88,14 @@ test("POS-1622: the office's out-of-earshot refusal of a reply, as the testers s
     { defect: H2_DEFECT + ", and more" },
     { defect: "say kogane is not in a conversation you can hear from where you stand" },
   ]) assert.equal(notInRoom(other), false, `stays the office's own words: ${other.defect}`);
+});
+
+test("POS-1622: only the office's two refusals OF THE REPLY belong to a reply; a refusal about the say, or an answer that isn't the office's JSON, does not", () => {
+  // the reply's own: out of earshot (both sentences) and a closed conversation, by their exact words
+  for (const defect of [H2_DEFECT, "say 50105 is not in the room you are speaking into", "say 65085 is in a conversation that has closed", "  say 65085 is in a conversation that has closed  "])
+    assert.equal(replyRefused({ spoke: false, error: "bounce", defect }), true, `the reply's own refusal: ${defect.trim()}`);
+  // about the say, not the reply: they show as always and never belong to one (Truey's Finding 1 on 12185776)
+  for (const other of [{ defect: "you just spoke" }, { defect: "say 65085 is in a conversation that has closed, and more" }, { defect: "the town is closed for the night" },
+    {}, null, undefined, { error: "bounce" }])
+    assert.equal(replyRefused(other), false, `about the say: ${JSON.stringify(other)}`);
 });
