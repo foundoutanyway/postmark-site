@@ -71,3 +71,21 @@ test("point 8: only the office's refusal of a reply outside the room is worded a
     { defect: null }, null, undefined, {}]) assert.equal(notInRoom(other), false, "any other refusal stays the office's own words");
   assert.equal(notHereWords("Kogane"), "Kogane isn't in this room.", RULED_8);
 });
+
+// POS-1622, the Shard House's H2 (week 52): what showed was "say 65085 is not in a conversation you can hear from where you stand — a reply answers a
+// say in an open conversation within earshot of you … or read it with say { circle: 65085 }". That is the office's refusal on train/2026-w52
+// (src/circles.mjs § resolveReplyTo, `reply_to` by id). CAN FAIL: drop it from notInRoom and the first assertion names it.
+const H2_DEFECT = "say 65085 is not in a conversation you can hear from where you stand";
+const H2_HINT = "a reply answers a say in an open conversation within earshot of you, and joins that conversation (call 21): walk back within earshot of it, or read it with say { circle: 65085 }";
+test("POS-1622: the office's out-of-earshot refusal of a reply, as the testers saw it, is worded as '<name> isn't in this room.'", () => {
+  assert.equal(notInRoom({ spoke: false, error: "bounce", code: 422, defect: H2_DEFECT, hint: H2_HINT }), true, "the week-52 office's words for a reply out of earshot are the room refusal");
+  assert.equal(notInRoom({ defect: "  " + H2_DEFECT + "  " }), true, "read trimmed, as the older sentence is");
+  // other refusals of a reply keep the office's own words: a CLOSED conversation (walking back would not help), a reply by handle that names
+  // someone who hasn't spoken, and anything that only starts the same way
+  for (const other of [
+    { defect: "say 65085 is in a conversation that has closed" },
+    { defect: "kogane has not spoken in a conversation you can hear from where you stand" },
+    { defect: H2_DEFECT + ", and more" },
+    { defect: "say kogane is not in a conversation you can hear from where you stand" },
+  ]) assert.equal(notInRoom(other), false, `stays the office's own words: ${other.defect}`);
+});
