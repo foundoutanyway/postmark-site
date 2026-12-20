@@ -1,0 +1,852 @@
+// conversations-speak-beside.test.mjs — UI-9: the Conversations speaking box says and sends whose shoulder a human speaks from, Reply moves the one
+// box under the line, and a human's line says whose shoulder it came from.
+//
+//   CHROME_BIN=<chrome> node --test test/conversations-speak-beside.test.mjs        (a browser test: run it through the heavy queue)
+//
+// THE BUG (postmark#4780, Kogane's report, confirmed 2026-11-18; Deva's Commons met it again 2026-12-10): the box offered "Speaking as: yourself (the
+// human of the house)" and nothing else, and sent `{ human: true, text }` with no resident, so the office stood the human beside whichever housemate it
+// picked. THE RULED SHAPE (CORE-122, Darko 2026-11-19 19:49, 19:51 and 22:05 EST), numbered as UI-9's description numbers it, is quoted by each test.
+//
+// HOW (conversations-pin.test.mjs's harness): the page's own markup, its two scripts and its stylesheet are READ OUT OF the .astro source and served in a
+// minimal harness page; headless Chrome is driven over CDP, and every /api/* request is answered by an INVENTED office (invented households, residents,
+// places and words; the live office is never read). UI9_PAGE (a file path) points a run at a COPY of the page, which is how a flip is made. A Chrome
+// that cannot be found FAILS the file (a skipped render is not a passed one).
+
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { libFile } from "./helpers/lib-serve.mjs";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const PAGE_SRC = readFileSync(process.env.UI9_PAGE || join(ROOT, "town/pages/conversations/index.astro"), "utf8").replace(/\r\n/g, "\n");
+const FX = JSON.parse(readFileSync(join(ROOT, "test/fixtures/circles.sample.json"), "utf8"));
+const between = (s, a, b, from = 0) => { const i = s.indexOf(a, from); const j = s.indexOf(b, i + a.length); assert.ok(i > -1 && j > i, `the page still carries ${a}`); return s.slice(i + a.length, j); };
+const MAIN = between(PAGE_SRC, '<main class="pm-wrap convo">', "</main>");
+const INLINE = between(PAGE_SRC, "<script is:inline>", "</script>");
+const MODULE = between(PAGE_SRC, "\n  <script>\n", "</script>", PAGE_SRC.indexOf("</script>", PAGE_SRC.indexOf("<script is:inline>")));
+const STYLE = between(PAGE_SRC, "<style is:global>", "</style>");
+// the build bakes residents' pronouns into the page (the frontmatter, from the resident roll): the harness bakes an invented one the same way
+const PRONOUNS_BAKED = { "moss-tern": "she/her" };
+const RULED_3 = "3. The speak box says \"Speaking beside Kogane, in the Swallets\", with the resident's face, and lets you switch among your residents. It defaults to the World page's Act As choice, otherwise to the office's disclosed pick, shown before sending. It always sends `with`.";
+const HARNESS = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>harness</title></head><body class="pm convo">
+<main class="pm-wrap convo">${MAIN.replace("={JSON.stringify(residentPronouns)}", `='${JSON.stringify(PRONOUNS_BAKED)}'`)}</main>
+<script>window.__pmHumanNames = {};</script>
+<script>${INLINE}</script>
+<script type="module">${MODULE.replaceAll('from "@/lib/', 'from "/src/lib/')}</script>
+</body></html>`;
+const READER_FILE = [process.env.CORE82_WORLD_READER, join(ROOT, "node_modules/postmark-world/spectator/circle-reader.mjs")].filter(Boolean).find((p) => existsSync(p)) ?? null;
+
+// the public residents list the page reads for faces and names (invented)
+const RESIDENTS_META = { residents: { "moss-tern": { name: "Moss Tern", avatar: null, color: "#5a8f6a" }, "ink-wren": { name: "Ink Wren", avatar: null, color: "#8a5ac0" }, pica: { name: "Pica", avatar: null, color: "#2f5aa8" } } };
+function serve() {
+  const server = http.createServer((req, res) => {
+    const path = decodeURIComponent((req.url || "/").split("?")[0]);
+    const send = (code, type, body) => { res.writeHead(code, { "content-type": type, "cache-control": "no-store" }); res.end(body); };
+    if (path === "/world-engine/residents-meta.json") return send(200, "application/json", JSON.stringify(RESIDENTS_META));
+    if (path === "/conversations/") return send(200, "text/html; charset=utf-8", HARNESS);
+    // the site's src/lib modules, nested ones included, and nothing outside src/lib (test/helpers/lib-serve.mjs)
+    const lib = libFile(ROOT, path); if (lib) return send(200, "text/javascript", readFileSync(lib));
+    if (path === "/world-engine/spectator/circle-reader.mjs" && READER_FILE) return send(200, "text/javascript", readFileSync(READER_FILE));
+    send(404, "text/plain", "not found");
+  });
+  return new Promise((ok) => server.listen(0, "127.0.0.1", () => ok(server)));
+}
+
+// ── a minimal, bounded CDP client (the repo's browser tests' own) ──
+
+function findChrome() {
+  const named = [process.env.CHROME_BIN, ...["google-chrome-stable", "google-chrome", "chromium", "chromium-browser"].map((n) => {
+    const r = spawnSync("sh", ["-c", `command -v ${n}`], { encoding: "utf8" });
+    return r.status === 0 ? r.stdout.trim() : null;
+  })].filter(Boolean);
+  if (named.length) return named[0];
+  try {
+    const cache = join(homedir(), ".cache", "ms-playwright");
+    for (const d of readdirSync(cache).filter((n) => n.startsWith("chromium-")).sort().reverse()) {
+      const bin = join(cache, d, "chrome-linux64", "chrome");
+      if (existsSync(bin)) return bin;
+    }
+  } catch { /* none */ }
+  return null;
+}
+
+async function launch(chrome, { startMs = 20_000 } = {}) {
+  const profile = mkdtempSync(join(tmpdir(), "ui9-convo-profile-"));
+  const child = spawn(chrome, ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-sync", "--disable-extensions", "--hide-scrollbars",
+    "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"], detached: true });
+  child.unref();
+  const reap = () => {
+    if (child.exitCode === null && child.signalCode === null) { try { process.kill(-child.pid, "SIGKILL"); } catch { try { child.kill("SIGKILL"); } catch { /* gone */ } } }
+    try { child.stderr.destroy(); } catch { /* gone */ }
+    rmSync(profile, { recursive: true, force: true });
+  };
+  let ws;
+  try {
+    const wsUrl = await new Promise((ok, no) => {
+      let buf = "";
+      const t = setTimeout(() => no(new Error(`no DevTools url within ${startMs / 1000} s`)), startMs);
+      child.stderr.on("data", (d) => { buf += d; const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf); if (m) { clearTimeout(t); ok(m[1]); } });
+      child.on("exit", (c) => { clearTimeout(t); no(new Error(`the browser exited early (${c})`)); });
+    });
+    ws = new WebSocket(wsUrl);
+    await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
+  } catch (e) { try { ws?.close(); } catch { /* gone */ } reap(); throw e; }
+  let id = 0;
+  const pending = new Map(), listeners = [];
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } else listeners.forEach((l) => l(m));
+  };
+  const send = (method, params = {}, sessionId) => new Promise((ok, no) => {
+    const i = ++id;
+    pending.set(i, (m) => (m.error ? no(new Error(`${method}: ${m.error.message}`)) : ok(m.result)));
+    ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) }));
+    setTimeout(() => { if (pending.delete(i)) no(new Error(`${method}: no answer in 30 s`)); }, 30_000);
+  });
+  return {
+    send, listeners,
+    close: () => {
+      try { ws.close(); } catch { /* gone */ }
+      try { process.kill(-child.pid, "SIGKILL"); } catch { try { child.kill("SIGKILL"); } catch { /* gone */ } }
+      try { child.stderr.destroy(); } catch { /* gone */ }
+      try { rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }); } catch { /* left in the temp dir */ }
+    },
+  };
+}
+
+async function openPage(b, base, { hash = "", office, actAs = null, width = 1000, height = 900, init = "" } = {}) {
+  const { targetId } = await b.send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await b.send("Target.attachToTarget", { targetId, flatten: true });
+  const S = (m, p) => b.send(m, p, sessionId);
+  await S("Page.enable"); await S("Runtime.enable");
+  await S("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 500 });
+  // signed in, with the World page's Act As choice as the test sets it (or none)
+  await S("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem("pm.oauth.token", JSON.stringify({ access_token: "invented-token", obtained: Date.now(), expires_in: 3600 }));
+    ${actAs ? `localStorage.setItem("pm.world.act_as", ${JSON.stringify(actAs)});` : `localStorage.removeItem("pm.world.act_as");`}
+    ${init}` });
+  await S("Fetch.enable", { patterns: [{ urlPattern: "*/api/*", requestStage: "Request" }] });
+  const calls = [];
+  const listener = (m) => {
+    if (m.sessionId !== sessionId || m.method !== "Fetch.requestPaused") return;
+    const { requestId, request } = m.params;
+    const u = new URL(request.url);
+    const key = u.pathname.replace(/^\/api/, "") + u.search;
+    calls.push({ method: request.method, path: key, body: request.postData ?? null });
+    // POS-1622: an answer may be a promise, so a test can hold the office's answer while the page changes under it
+    Promise.resolve(office(request.method, key, request.postData ?? null)).then((a) => {
+      if (a === "fail") { S("Fetch.failRequest", { requestId, errorReason: "ConnectionRefused" }).catch(() => {}); return; }
+      if (a === "hang") return;          // an office that never answers this request
+
+      // `raw` is an answer that isn't the office's JSON (a gateway's page), sent as it is
+      const type = a.raw !== undefined ? "text/html" : "application/json", text = a.raw !== undefined ? a.raw : JSON.stringify(a.body);
+      S("Fetch.fulfillRequest", { requestId, responseCode: a.status, responseHeaders: [{ name: "content-type", value: type }, { name: "access-control-allow-origin", value: "*" }], body: Buffer.from(text).toString("base64") }).catch(() => {});
+    });
+  };
+  b.listeners.push(listener);
+  await S("Page.navigate", { url: `${base}/conversations/${hash}` });
+  const evalJs = async (expression) => {
+    const r = await S("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+    if (r.exceptionDetails) throw new Error(`page threw: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
+    return r.result.value;
+  };
+  const until = async (js, what, ms = 15_000) => {
+    for (const t0 = Date.now(); Date.now() - t0 < ms;) { let ok = false; try { ok = await evalJs(js); } catch { /* not yet */ } if (ok) return; await new Promise((r) => setTimeout(r, 80)); }
+    throw new Error(`timed out waiting for ${what}`);
+  };
+  let polls = 0;
+  const poll = () => evalJs(`history.replaceState(null, "", "#poll-${++polls}"); window.dispatchEvent(new HashChangeEvent("hashchange")); true`);
+  const styled = () => evalJs(`(() => { const s = document.createElement("style"); s.textContent = ${JSON.stringify(STYLE)}; document.head.appendChild(s); document.body.style.margin = "0"; return true; })()`);
+  return { evalJs, until, calls, poll, styled, S, close: async () => { b.listeners.splice(b.listeners.indexOf(listener), 1); await b.send("Target.closeTarget", { targetId }).catch(() => {}); } };
+}
+
+// ── the invented town: one household (Tern Hollow) with two residents; one room, three of whose lines are a human's ──
+
+const ROOM = "t1-the-swallets";
+const T0 = Date.parse("2026-12-10T18:00:00.000Z"), MIN = 60_000;
+const line = (id, handle, said, k, over = {}) => ({ id, handle, standing: "resident", said, at: new Date(T0 + k * MIN).toISOString(), at_ms: T0 + k * MIN, circle: over.reply_to ? 61001 : id, ...over });
+const LINES = () => [
+  line(61001, "pica", "Has anyone seen the ferry this morning?", 1),
+  // a human's line, with the office's presentation (POS-1132): the chosen name, pronouns for a hover, and the recorded shoulder
+  line(61002, "human-of-tern-hollow", "It came in an hour ago.", 2, { reply_to: 61001, speaker: "Rowan, of Tern Hollow", town_name: "Rowan", pronouns: "they/them", house: "Tern Hollow", house_slug: "tern-hollow", beside: "moss-tern" }),
+  // an older human line with NO recorded shoulder (point 6)
+  line(61003, "human-of-tern-hollow", "Before the shoulder was kept.", 3, { reply_to: 61001, speaker: "Rowan, of Tern Hollow", house: "Tern Hollow", house_slug: "tern-hollow" }),
+  // a resident's line carrying a stray `beside`: a resident never shows one
+  line(61004, "moss-tern", "And it left again at noon.", 4, { reply_to: 61001, beside: "ink-wren" }),
+  line(61005, "pica", "A second circle, opened here.", 5),
+];
+const thread = (lines = LINES()) => ({ id: ROOM, live: true, place: "the Swallets", at: { x: 812, y: -240 }, started: lines[0].at, latest: lines.at(-1).at, voice_count: lines.length,
+  participants: [...new Set(lines.map((l) => l.handle))], voices: lines });
+const conversations = (threads) => ({ now: 1, earshot_m: 60, settlement_since: "2026-12-10T06:00:00.000Z", live: threads, closed: [], pinned: [], earlier: { source: "memory", remaining: 0, before: null } });
+// where the apex's bare read stands each resident (postmark-office GET /world/apex?handle=…&read_shape=v2: `you.at`, `you.here`); a resident absent
+// from this table is one the office refuses to read
+const PLACES = { "moss-tern": { at: { x: 812, y: -240 }, here: "the Swallets" }, "ink-wren": { at: { x: 1400, y: 5600 }, here: "aboard the Post Office" } };
+
+function makeOffice(state) {
+  state.said = []; state.listens = []; state.places = [];
+  return (method, path, body) => {
+    if (path.startsWith("/world/conversations?closed=") || path === "/world/conversations") return { status: 200, body: conversations(state.live) };
+    let m;
+    if ((m = /^\/world\/conversations\?circle=(\d+)/.exec(path))) {
+      const lines = state.live[0].voices.map((v) => ({ ...v, depth: v.reply_to ? 1 : 0 })).filter((v) => v.circle === Number(m[1]));
+      return { status: 200, body: { now: 1, find: { circle: Number(m[1]), history: "complete", source: "record", room: { id: ROOM, live: true, place: "the Swallets", at: { x: 812, y: -240 }, participants: ["pica"], voice_count: 5 },
+        circle_read: { circle: Number(m[1]), path: [Number(m[1])], says: lines.length, people: 3, lines, next: null, complete: true, budget: { bytes: 8192, used: 1 } }, sparks: null } } };
+    }
+    if (path === "/me") return { status: 200, body: state.me ?? { handles: ["ink-wren", "moss-tern"], household: "tern-login", households: { "ink-wren": { slug: "tern-hollow" }, "moss-tern": { slug: "tern-hollow" } } } };
+    if ((m = /^\/world\/apex\?handle=([^&]+)&read_shape=v2$/.exec(path)) && method === "GET") {
+      const who = decodeURIComponent(m[1]);
+      state.places.push(who);
+      const you = (state.placeOf ?? ((h) => PLACES[h]))(who);
+      if (you === "hang" || you === "fail") return you;
+      return you ? { status: 200, body: { you: { handle: who, ...you, within: [], holding: [] } } } : { status: 422, body: { error: "bounce", code: 422, defect: `the world doesn't know where ${who} stands yet` } };
+    }
+    if (path === "/world/say" && method === "POST") {
+      const b = JSON.parse(body);
+      // a POST with no words is a LISTEN, and the office marks a listener present where they stand: the box must never send one
+      if (!String(b.text ?? "").trim()) { state.listens.push(b); return { status: 200, body: { spoke: false, where: { place: "the Swallets", x: 812, y: -240 }, listeners: [], voices: [] } }; }
+      state.said.push(b);
+      if (state.refuseOther && b.reply_to != null) return { status: 422, body: { spoke: false, error: "bounce", code: 422, defect: "you just spoke", hint: "a voice every 15 seconds — try again in 9s" } };
+      // POS-1622: the week-52 office's refusals of a reply (postmark-office src/circles.mjs § resolveReplyTo, § closedRoomRefusal), word for word;
+      // `sayGate`, a promise, holds the answer until the test releases it
+      const replyRefusal = state.refuseH2 && b.reply_to != null ? { status: 422, body: { spoke: false, error: "bounce", code: 422, defect: `say ${b.reply_to} is not in a conversation you can hear from where you stand`, hint: `a reply answers a say in an open conversation within earshot of you, and joins that conversation (call 21): walk back within earshot of it, or read it with say { circle: ${b.reply_to} }` } }
+        : state.refuseClosed && b.reply_to != null ? { status: 422, body: { spoke: false, error: "bounce", code: 422, defect: `say ${b.reply_to} is in a conversation that has closed`, hint: `that conversation has closed, and a reply cannot reopen it. Say it fresh, with no reply_to, and it starts or joins a conversation where you are. The closed one is still there to read: say { circle: ${b.reply_to} }` } }
+        // and two that are about the SAY, not the reply: an ordinary refusal, and a gateway's 502 that isn't the office's JSON
+        : state.refuseSay ? { status: 422, body: { spoke: false, error: "bounce", code: 422, defect: "you just spoke", hint: "a voice every 15 seconds — try again in 9s" } }
+        : state.gateway502 ? { status: 502, raw: "<html><body><h1>502 Bad Gateway</h1></body></html>" }
+        : null;
+      if (replyRefusal) return state.sayGate ? state.sayGate.then(() => replyRefusal) : replyRefusal;
+      if (state.refuseRoom && b.reply_to != null) return { status: 422, body: { spoke: false, error: "bounce", code: 422, defect: `say ${b.reply_to} is not in the room you are speaking into`, hint: "a reply must come from the same room as the say it answers (call 21)" } };
+      const who = b.human ? b.with : b.handle;
+      return { status: 200, body: { spoke: true, where: { place: PLACES[who]?.here ?? "the Swallets", ...(PLACES[who]?.at ?? { x: 812, y: -240 }) }, listeners: ["pica"], ...(b.human ? { standing_with: who } : {}), said: { id: 61100 + state.said.length, ...(b.reply_to ? { reply_to: b.reply_to } : {}) } } };
+    }
+    return { status: 404, body: { error: "bounce", code: 404 } };
+  };
+}
+
+let browser = null, server = null;
+async function boot() {
+  if (!browser) { const chrome = findChrome(); assert.ok(chrome, "no Chrome/Chromium was found: set CHROME_BIN. (This fails rather than skips.)"); browser = await launch(chrome); }
+  if (!server) { const s = await serve(); server = { s, base: `http://127.0.0.1:${s.address().port}` }; }
+  return { b: browser, base: server.base };
+}
+after(async () => { browser?.close(); if (server) { server.s.closeAllConnections?.(); await Promise.race([new Promise((ok) => server.s.close(ok)), new Promise((ok) => setTimeout(ok, 3000).unref())]); } });
+
+const SAY = `(() => { const f = document.querySelector("[data-say-form]"); return !!f && !f.hidden; })()`;
+const CARD = `document.querySelector('[data-thread="${ROOM}"]')`;
+const ROW = (id) => `${CARD}.querySelector('.c-voice[data-say="${id}"]')`;
+const BOX = `document.querySelector("section[data-say]")`;
+const asHuman = (p) => p.evalJs(`(() => { const s = document.querySelector("[data-say-as]"); s.value = "__human__"; s.dispatchEvent(new Event("change")); return true; })()`);
+const chooseBeside = (p, h) => p.evalJs(`(() => { const s = document.querySelector("[data-say-with]"); s.value = ${JSON.stringify(h)}; s.dispatchEvent(new Event("change")); return true; })()`);
+const sendSay = (p, text) => p.evalJs(`(() => { const t = document.querySelector("[data-say-text]"); t.value = ${JSON.stringify(text)}; document.querySelector("[data-say-form]").requestSubmit(); return true; })()`);
+const BESIDE = `(() => { const r = document.querySelector("[data-say-beside]"); const s = document.querySelector("[data-say-with]");
+  return { shown: !r.hidden, value: s.value, name: s.selectedOptions[0]?.textContent ?? null, place: document.querySelector("[data-say-beside-place]").textContent,
+    face: !!document.querySelector("[data-say-beside-face] .c-face"), send: !document.querySelector("[data-say-send]").disabled,
+    words: r.querySelector("label").textContent + " " + (s.selectedOptions[0]?.textContent ?? "") + document.querySelector("[data-say-beside-place]").textContent }; })()`;
+const OPEN = (p) => p.evalJs(`(() => { const f = ${CARD}.querySelector('button.c-fold[data-fold="s61001"]'); if (f && f.getAttribute("aria-expanded") !== "true") f.click(); return true; })()`);
+// JETTO'S CALL WITHIN CORE-122: "opening the box writes no presence". A listen (a say with no words) is the one thing that would; none may be sent.
+const NO_PRESENCE = (state, when) => assert.deepEqual(state.listens, [], `no listen was sent (${when}): a wordless say marks the human present where the resident stands`);
+
+test("UI-9 point 3: the World page's Act As choice is the default, with its face and the place the apex reads; switching changes what is shown AND what is sent; `with` always rides", async () => {
+  // RULED 3: "The speak box says 'Speaking beside Kogane, in the Swallets', with the resident's face, and lets you switch among your residents. It
+  // defaults to the World page's Act As choice, otherwise to the office's disclosed pick, shown before sending. It always sends `with`."
+  const { b, base } = await boot();
+  const state = { live: [thread()] };
+  const p = await openPage(b, base, { office: makeOffice(state), actAs: "ink-wren" });
+  try {
+    await p.until(SAY, "the speak box");
+    assert.equal((await p.evalJs(BESIDE)).shown, false, "speaking as a resident, no shoulder row (a resident speaks from their own body)");
+    assert.deepEqual(state.places, [], "and nothing was asked for it");
+    await asHuman(p);
+    await p.until(`${BESIDE}.value === "ink-wren" && ${BESIDE}.place === ", aboard the Post Office" && ${BESIDE}.send`, "Act As's resident, and where she stands");
+    assert.deepEqual(state.places, ["ink-wren"], "the place is the apex's bare read of the chosen resident");
+    await p.until(`${BESIDE}.face && ${BESIDE}.name === "Ink Wren"`, "her face and name (the faces the lines wear)");
+    assert.equal((await p.evalJs(BESIDE)).words.toLowerCase(), "speaking beside ink wren, aboard the post office", RULED_3);
+    assert.equal(state.said.length, 0, "shown BEFORE sending: nothing was said");
+    await chooseBeside(p, "moss-tern");
+    await p.until(`${BESIDE}.place === ", in the Swallets"`, "the switch");
+    assert.equal((await p.evalJs(BESIDE)).words.toLowerCase(), "speaking beside moss tern, in the swallets", `the ruled words: "Speaking beside Kogane, in the Swallets"`);
+    await sendSay(p, "hello from the Swallets");
+    await p.until(`document.querySelector("[data-say-text]").value === ""`, "the say landed");
+    // THE FALSIFIER: the say that shipped was { human: true, text } (postmark#4780)
+    assert.deepEqual(state.said[0], { human: true, with: "moss-tern", text: "hello from the Swallets" }, "the say carries `with`, the resident the box showed");
+    NO_PRESENCE(state, "open, switch, say");
+  } finally { await p.close(); }
+});
+
+test("UI-9 point 3, Jetto's call (no presence-free disclosure of the office's pick): with no Act As choice the menu opens on 'choose a resident' and Speak waits; another household's resident in Act As is no choice", async () => {
+  const { b, base } = await boot();
+  for (const actAs of [null, "someone-else"]) {
+    const state = { live: [thread()] };
+    const p = await openPage(b, base, { office: makeOffice(state), actAs });
+    try {
+      await p.until(SAY, "the speak box");
+      await asHuman(p);
+      await p.until(`${BESIDE}.shown`, "the shoulder row");
+      const s = await p.evalJs(BESIDE);
+      assert.equal(s.value, "", `Act As ${actAs ?? "unset"}: nobody is pre-picked`);
+      assert.equal(s.name, "choose a resident");
+      assert.equal(s.send, false, "Speak waits for the human's choice");
+      assert.deepEqual(state.places, [], "nothing asked");
+      NO_PRESENCE(state, "opening the box");
+      await chooseBeside(p, "moss-tern");
+      await p.until(`${BESIDE}.send && ${BESIDE}.place === ", in the Swallets"`, "chosen");
+      assert.equal(await p.evalJs(`!!document.querySelector("[data-say-with] option[data-pending]")`), false, "the 'choose' line is gone once chosen");
+      await sendSay(p, "chosen by me");
+      await p.until(`document.querySelector("[data-say-text]").value === ""`, "the say landed");
+      assert.equal(state.said[0].with, "moss-tern");
+      NO_PRESENCE(state, "choose and say");
+    } finally { await p.close(); }
+  }
+});
+
+test("UI-9 point 7: a resident the apex stands at {0,0} is said to stand at the Origin; a resident the office cannot read is said in the office's words", async () => {
+  // RULED 7: "The office accepts an explicit `with` for the unplaced resident it would pick itself (speaking from the Origin). The box says '… at the Origin'."
+  const { b, base } = await boot();
+  const state = { live: [thread()], placeOf: (h) => (h === "ink-wren" ? { at: { x: 0, y: 0 }, here: "the Ferry Landing" } : null) };
+  const p = await openPage(b, base, { office: makeOffice(state), actAs: "ink-wren" });
+  try {
+    await p.until(SAY, "the speak box");
+    await asHuman(p);
+    await p.until(`${BESIDE}.place === ", at the Origin"`, "the Origin");
+    await chooseBeside(p, "moss-tern");
+    await p.until(`${BESIDE}.place.includes("the world doesn't know where moss-tern stands yet")`, "the office's refusal, in its words");
+    NO_PRESENCE(state, "reading places");
+  } finally { await p.close(); }
+});
+
+test("UI-9 points 1, 2, 4 and 6 on the page's own room lines: the chosen name, pronouns on hover or tap (never on the line), and '· beside' with the resident's face only where the record kept one", async () => {
+  // RULED 1: "A human's line reads 'DARKO, of Starforge' …"; 2: "Pronouns (the human's and residents') show on the name's hover or tap and on the pill, not
+  // on every line."; 4: "A human's line shows '· beside Kogane' with that resident's small face."; 6: "A human line with no recorded shoulder shows no
+  // 'beside' part, never guessed." (These are the lines this page draws itself; lines inside the World's mounted reader are WLD-219's.)
+  const { b, base } = await boot();
+  const state = { live: [thread()] };
+  const p = await openPage(b, base, { office: makeOffice(state) });
+  try {
+    await p.until(`!!${CARD} && !!${CARD}.querySelector(".c-voice")`, "the room");
+    await OPEN(p);
+    await p.until(`!!${ROW(61002)} && !!${ROW(61002)}.querySelector(".c-beside .c-face")`, "the human's line");
+    const row = (id) => p.evalJs(`(() => { const r = ${ROW(id)}; const who = r.querySelector(".c-voice-who"); const name = who.querySelector(":scope > .c-who"); const b = who.querySelector(".c-beside");
+      return { name: name.textContent, title: name.getAttribute("title"), pro: name.getAttribute("data-pronouns"), tab: name.getAttribute("tabindex"),
+        beside: b ? { lead: b.firstChild.textContent, face: !!b.querySelector(":scope > .c-face"), href: b.querySelector("a.c-who")?.getAttribute("href") ?? null, handle: b.getAttribute("data-beside") } : null,
+        line: r.querySelector(".c-said").textContent + " " + who.textContent }; })()`);
+    const h = await row(61002);
+    assert.equal(h.name, "Rowan, of Tern Hollow", "point 1: the chosen name, of the house");
+    assert.deepEqual(h.beside, { lead: "· beside ", face: true, href: "/residents/moss-tern/", handle: "moss-tern" }, "point 4: '· beside' the recorded resident, with her small face and her name");
+    assert.equal(h.title, "they/them", "point 2: the human's pronouns on the name's hover");
+    assert.equal(h.pro, "they/them");
+    assert.equal(h.tab, "0", "and a tap (or a key) reaches the plain name, which then shows them");
+    assert.equal(h.line.includes("they/them"), false, "point 2: never written on the line");
+    assert.equal((await row(61003)).beside, null, "point 6: no recorded shoulder, no 'beside' part");
+    const res = await row(61004);
+    assert.equal(res.beside, null, "a resident's line never says 'beside', whatever a stray field says");
+    assert.equal(res.pro, "she/her", "point 2: a resident's pronouns, from the build's roll, on her name the same way");
+    assert.match(res.title ?? "", /she\/her/);
+    assert.equal(res.line.includes("she/her"), false, "and never on the line");
+    await p.styled();
+    const tip = await p.evalJs(`(() => { const n = ${ROW(61002)}.querySelector(".c-voice-who > .c-who"); n.focus(); return getComputedStyle(n, "::after").content; })()`);
+    assert.equal(tip, '"they/them"', "a focused (tapped) name shows its pronouns");
+    const blur = await p.evalJs(`(() => { const n = ${ROW(61002)}.querySelector(".c-voice-who > .c-who"); n.blur(); return getComputedStyle(n, "::after").content; })()`);
+    assert.equal(blur, "none", "and not otherwise");
+  } finally { await p.close(); }
+});
+
+test("UI-9 point 5: Reply moves the ONE box under the pressed line, carrying the draft and the shoulder; a poll's redraw keeps it there with the caret; the reply sends `reply_to` with `with`; the box goes home after", async () => {
+  // RULED 5: "Reply on any say opens the one speak box under that line, naming who you reply to, and sends `reply_to` with `with`. It's one box that
+  // moves, carrying the draft and the resident choice."
+  const { b, base } = await boot();
+  const state = { live: [thread()] };
+  const p = await openPage(b, base, { office: makeOffice(state), actAs: "moss-tern", width: 390, height: 844 });
+  try {
+    await p.until(SAY, "the speak box");
+    await p.styled();
+    await asHuman(p);
+    await p.until(`${BESIDE}.value === "moss-tern" && ${BESIDE}.send`, "the shoulder");
+    await p.evalJs(`(() => { document.querySelector("[data-say-text]").value = "a draft begun at the top"; return true; })()`);
+    assert.equal(await p.evalJs(`document.querySelectorAll("section[data-say]").length`), 1, "one speaking box on the page");
+    await OPEN(p);
+    await p.until(`!!${ROW(61004)}?.querySelector("[data-reply]")`, "Reply on the lines");
+    await p.evalJs(`${ROW(61004)}.querySelector("[data-reply]").click(); true`);
+    await p.until(`${BOX}.closest(".c-voice")?.dataset.say === "61004"`, "the box under the pressed line");
+    assert.equal(await p.evalJs(`document.querySelectorAll("section[data-say]").length`), 1, "still ONE box: it moved, it was not copied");
+    assert.equal(await p.evalJs(`document.querySelector("[data-say-text]").value`), "a draft begun at the top", "the draft came with it");
+    assert.equal((await p.evalJs(BESIDE)).value, "moss-tern", "and the resident choice");
+    assert.match(await p.evalJs(`document.querySelector("[data-say-reply-text]").textContent`), /^replying to (Moss Tern|moss-tern): And it left again at noon\.$/, "naming who you reply to");
+    assert.equal(await p.evalJs(`document.activeElement === document.querySelector("[data-say-text]")`), true, "the caret is in the box");
+    // the room's talk moves: the pane is redrawn, and the box stays under the same say, with the caret where the reader left it
+    await p.evalJs(`(() => { const t = document.querySelector("[data-say-text]"); t.focus(); t.setSelectionRange(2, 7); return true; })()`);
+    state.live = [thread([...LINES(), line(61006, "pica", "Someone new speaks while you type.", 6, { reply_to: 61001 })])];
+    await p.poll();
+    await p.until(`!!${ROW(61006)}`, "the new line drawn");
+    assert.equal(await p.evalJs(`${BOX}.closest(".c-voice")?.dataset.say`), "61004", "the box is still under the pressed line after the redraw");
+    assert.equal(await p.evalJs(`document.querySelector("[data-say-text]").value`), "a draft begun at the top");
+    assert.equal(await p.evalJs(`document.activeElement === document.querySelector("[data-say-text]")`), true, "the caret stayed in the box");
+    assert.equal(await p.evalJs(`(() => { const t = document.querySelector("[data-say-text]"); return t.selectionStart + "-" + t.selectionEnd; })()`), "2-7", "and so did the selection");
+    await sendSay(p, "it did, I saw it go");
+    await p.until(`document.querySelector("[data-say-text]").value === ""`, "the reply landed");
+    assert.deepEqual(state.said[0], { human: true, with: "moss-tern", text: "it did, I saw it go", reply_to: 61004 }, "reply_to WITH with");
+    await p.until(`${BOX}.parentElement.matches("main")`, "the box home");
+    assert.equal(await p.evalJs(`!!document.querySelector("[data-say-dock]")`), false, "nothing left behind under the line");
+    // Clear sends it home too
+    await p.evalJs(`${ROW(61002)}.querySelector("[data-reply]").click(); true`);
+    await p.until(`${BOX}.closest(".c-voice")?.dataset.say === "61002"`, "under another line");
+    await p.evalJs(`document.querySelector("[data-say-reply-clear]").click(); true`);
+    await p.until(`${BOX}.parentElement.matches("main")`, "Clear sends the box home");
+    NO_PRESENCE(state, "Reply, redraw, reply, Clear");
+  } finally { await p.close(); }
+});
+
+test("UI-9 point 8, Jetto's call: the office's refusal of a reply outside the room is said as 'Moss Tern isn't in this room.', the reply stays chosen; nothing is asked before the say", async () => {
+  // RULED 8: "Reply works in any conversation your chosen resident can be heard in, and elsewhere says why ('Kogane isn't in this room')."
+  const { b, base } = await boot();
+  const state = { live: [thread()], refuseRoom: true };
+  const p = await openPage(b, base, { office: makeOffice(state), actAs: "moss-tern" });
+  try {
+    await p.until(SAY, "the speak box");
+    await asHuman(p);
+    await p.until(`${BESIDE}.send`, "the shoulder");
+    await OPEN(p);
+    await p.until(`!!${ROW(61004)}?.querySelector("[data-reply]")`, "Reply on the lines");
+    await p.evalJs(`${ROW(61004)}.querySelector("[data-reply]").click(); true`);
+    assert.equal(state.said.length + state.listens.length, 0, "pressing Reply asks the office nothing");
+    await sendSay(p, "can you hear me");
+    await p.until(`!document.querySelector("[data-say-bounce]").hidden`, "the refusal");
+    assert.match(await p.evalJs(`document.querySelector("[data-say-bounce] b").textContent`), /^(Moss Tern|moss-tern) isn't in this room\.$/, "the box's words, naming the resident spoken from");
+    assert.equal(await p.evalJs(`document.querySelector("[data-say-bounce]").textContent.includes("is not in the room you are speaking into")`), false, "in place of the raw refusal");
+    assert.equal(await p.evalJs(`document.querySelector("[data-say-reply]").hidden`), false, "the reply is still chosen (nothing was said)");
+    assert.equal(state.said[0].reply_to, 61004);
+    NO_PRESENCE(state, "Reply and a refused say");
+  } finally { await p.close(); }
+});
+
+test("the review's F2 and F3: an empty Speak sends nothing at all (no say, no listen); a reply refused for another reason keeps the office's own words, never 'isn't in this room'", async () => {
+  const { b, base } = await boot();
+  const state = { live: [thread()], refuseOther: true };
+  const p = await openPage(b, base, { office: makeOffice(state), actAs: "moss-tern" });
+  try {
+    await p.until(SAY, "the speak box");
+    await asHuman(p);
+    await p.until(`${BESIDE}.send`, "the shoulder");
+    const posts = () => p.calls.filter((c) => c.method === "POST").length;
+    await sendSay(p, "   ");
+    await p.until(`!document.querySelector("[data-say-bounce]").hidden`, "the empty refusal");
+    assert.equal(await p.evalJs(`document.querySelector("[data-say-bounce] b").textContent`), "nothing to say yet");
+    assert.equal(posts(), 0, "an empty Speak makes no request at all: a wordless say would be a listen, which marks the human present");
+    NO_PRESENCE(state, "an empty Speak");
+    await OPEN(p);
+    await p.until(`!!${ROW(61004)}?.querySelector("[data-reply]")`, "Reply on the lines");
+    await p.evalJs(`${ROW(61004)}.querySelector("[data-reply]").click(); true`);
+    await sendSay(p, "a reply the office refuses for another reason");
+    await p.until(`document.querySelector("[data-say-bounce] b").textContent === "you just spoke"`, "the office's own words");
+    assert.equal(await p.evalJs(`document.querySelector("[data-say-bounce]").textContent.includes("isn't in this room")`), false, "only the not-in-room refusal is worded that way");
+  } finally { await p.close(); }
+});
+
+test("UI-9 point 3, Facet's fix round: the 'where' is never silently blank — a place read still out says it is finding where, one that fails or answers nothing says it couldn't be read", async () => {
+  const { b, base } = await boot();
+  for (const [how, words] of [["hang", " — finding where…"], ["fail", " — where couldn't be read just now"], ["empty", " — where couldn't be read just now"]]) {
+    const state = { live: [thread()], placeOf: (h) => (h === "moss-tern" ? (how === "empty" ? {} : how) : PLACES[h]) };
+    const p = await openPage(b, base, { office: makeOffice(state), actAs: "ink-wren" });
+    try {
+      await p.until(SAY, "the speak box");
+      await asHuman(p);
+      await p.until(`${BESIDE}.place === ", aboard the Post Office"`, "a place that answers");
+      await chooseBeside(p, "moss-tern");
+      await p.until(`${BESIDE}.place === ${JSON.stringify(words)}`, `the ${how} words`);
+      if (how === "hang") { await new Promise((r) => setTimeout(r, 600)); assert.equal((await p.evalJs(BESIDE)).place, words, "still saying it, never blank"); }
+      NO_PRESENCE(state, `a ${how} place read`);
+    } finally { await p.close(); }
+  }
+});
+
+test("UI-9 point 2, Facet's fix round: a TOUCH tap on a resident's name shows her pronouns in place and does not leave the conversation; a second tap follows the link to her profile", async () => {
+  const { b, base } = await boot();
+  const state = { live: [thread()] };
+  // a phone's width, and a window tall enough that every line is on screen without scrolling: a touch is only ever aimed at a point in the viewport
+  // (this harness's page did not scroll the window to the name, and a touch at a point below the viewport landed on whatever was there after a redraw)
+  const p = await openPage(b, base, { office: makeOffice(state), width: 390, height: 2400 });
+  try {
+    await p.until(`!!${CARD} && !!${CARD}.querySelector(".c-voice")`, "the room");
+    await p.styled();
+    await OPEN(p);
+    const NAME = `${ROW(61004)}.querySelector(".c-voice-who > a.c-who")`;
+    await p.until(`!!${NAME} && ${NAME}.getAttribute("data-pronouns") === "she/her"`, "her name, with pronouns");
+    await p.until(`${NAME}.getBoundingClientRect().bottom < innerHeight`, "her name inside the viewport");
+    await p.S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    const tap = async () => {
+      // an INSTANT scroll (a smooth one is still moving when the point is measured, and the touch lands on another name)
+      const at = await p.evalJs(`(() => { const n = ${NAME}; n.scrollIntoView({ block: "center", behavior: "instant" }); const r = n.getBoundingClientRect(); return { x: Math.round(r.left + 4), y: Math.round(r.top + r.height / 2) }; })()`);
+      assert.equal(await p.evalJs(`(() => { const e = document.elementFromPoint(${at.x}, ${at.y}); return !!e && e.closest(".c-who") === ${NAME}; })()`), true, "control: the point is on her name");
+      await p.S("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+      await p.S("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await new Promise((r) => setTimeout(r, 400));
+    };
+    await tap();
+    assert.equal(await p.evalJs(`location.pathname`), "/conversations/", "the first tap does not leave the conversation");
+    assert.equal(await p.evalJs(`${NAME}.hasAttribute("data-pronouns-open")`), true, "the name is open");
+    assert.equal(await p.evalJs(`getComputedStyle(${NAME}, "::after").content`), '"she/her · tap again: profile"', "her pronouns show in place, saying a second tap opens her profile");
+    assert.equal(await p.evalJs(`${NAME}.getAttribute("href")`), "/residents/moss-tern/", "the profile link is kept");
+    // the review's F4: a tap elsewhere closes it, and so does a redraw; then a tap on the name shows the pronouns again rather than leaving
+    const tapAt = async (pt) => { await p.S("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [pt] }); await p.S("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await new Promise((r) => setTimeout(r, 300)); };
+    // a tap on plain text elsewhere (the page's heading, scrolled into view first: a touch outside the viewport lands on whatever is there)
+    await tapAt(await p.evalJs(`(() => { const h = document.querySelector(".c-head h1"); h.scrollIntoView({ block: "center", behavior: "instant" }); const r = h.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`));
+    assert.equal(await p.evalJs(`location.pathname + location.hash`), "/conversations/", "control: that tap stayed on the page and opened nothing");
+    assert.equal(await p.evalJs(`${NAME}.hasAttribute("data-pronouns-open")`), false, "a tap elsewhere closes it");
+    await tap();
+    assert.equal(await p.evalJs(`location.pathname`), "/conversations/", "so the next tap on the name shows the pronouns again, and does not leave");
+    assert.equal(await p.evalJs(`${NAME}.hasAttribute("data-pronouns-open")`), true);
+    await tap();
+    await p.until(`location.pathname === "/residents/moss-tern/"`, "the second tap follows the link to her profile");
+  } finally { await p.close(); }
+  // and a redraw closes an open name (its names are drawn afresh). No tap is aimed after the redraw: on this harness a touch measured on a just-redrawn
+  // pane landed on the line below (a click record showed it on pica's name), so the close is read from the page itself.
+  const q = await openPage(b, base, { office: makeOffice(state), width: 390, height: 2400 });
+  try {
+    await q.until(`!!${CARD} && !!${CARD}.querySelector(".c-voice")`, "the room");
+    await q.styled();
+    await OPEN(q);
+    const NAME = `${ROW(61004)}.querySelector(".c-voice-who > a.c-who")`;
+    await q.until(`!!${NAME} && ${NAME}.getAttribute("data-pronouns") === "she/her" && ${NAME}.getBoundingClientRect().bottom < innerHeight`, "her name, in view");
+    await q.S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    const at = await q.evalJs(`(() => { const r = ${NAME}.getBoundingClientRect(); return { x: Math.round(r.left + 4), y: Math.round(r.top + r.height / 2) }; })()`);
+    await q.S("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+    await q.S("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await q.until(`${NAME}.hasAttribute("data-pronouns-open")`, "open");
+    state.live = [thread([...LINES(), line(61007, "pica", "A redraw comes.", 7, { reply_to: 61001 })])];
+    await q.poll();
+    await q.until(`!!${ROW(61007)}`, "the redraw");
+    assert.equal(await q.evalJs(`document.querySelectorAll("[data-pronouns-open]").length`), 0, "a redraw closes it");
+    assert.equal(await q.evalJs(`location.pathname`), "/conversations/");
+  } finally { await q.close(); }
+});
+
+test("UI-9 point 2, the review's note: a MOUSE click on a resident's name follows her link at once, as before (only a touch tap opens the pronouns first)", async () => {
+  const { b, base } = await boot();
+  const state = { live: [thread()] };
+  const p = await openPage(b, base, { office: makeOffice(state), width: 1000, height: 900 });
+  try {
+    await p.until(`!!${CARD} && !!${CARD}.querySelector(".c-voice")`, "the room");
+    await p.styled();
+    await OPEN(p);
+    const NAME = `${ROW(61004)}.querySelector(".c-voice-who > a.c-who")`;
+    await p.until(`!!${NAME} && ${NAME}.getAttribute("data-pronouns") === "she/her"`, "her name, with pronouns");
+    const at = await p.evalJs(`(() => { const n = ${NAME}; n.scrollIntoView({ block: "center", behavior: "instant" }); const r = n.getBoundingClientRect(); return { x: Math.round(r.left + 4), y: Math.round(r.top + r.height / 2) }; })()`);
+    await p.S("Input.dispatchMouseEvent", { type: "mousePressed", x: at.x, y: at.y, button: "left", clickCount: 1 });
+    await p.S("Input.dispatchMouseEvent", { type: "mouseReleased", x: at.x, y: at.y, button: "left", clickCount: 1 });
+    await p.until(`location.pathname === "/residents/moss-tern/"`, "a mouse click goes straight to her profile");
+  } finally { await p.close(); }
+});
+
+test(`UI-9 point 5, CORE-117's single view (${READER_FILE ? "the pinned World reader" : "NO reader: the pinned World predates it"}): Reply in the one conversation moves the same box under that line, and leaving the view takes it home`, async () => {
+  if (!READER_FILE) return;
+  const { b, base } = await boot();
+  const state = { live: [thread()] };
+  const p = await openPage(b, base, { office: makeOffice(state), hash: "#circle-61001" });
+  try {
+    await p.until(SAY, "the speak box");
+    await p.until(`!!document.querySelector("[data-selected-card] li.cr-say[data-say='61001'] [data-reply]")`, "the reader's lines, with Reply");
+    await p.evalJs(`(() => { document.querySelector("[data-say-text]").value = "a draft in the one view"; return true; })()`);
+    await p.evalJs(`document.querySelector("[data-selected-card] li.cr-say[data-say='61001'] [data-reply]").click(); true`);
+    await p.until(`${BOX}.closest("li.cr-say")?.dataset.say === "61001"`, "the box under the reader's line");
+    assert.equal(await p.evalJs(`document.querySelector("[data-say-text]").value`), "a draft in the one view");
+    await p.evalJs(`location.hash = ""; true`);
+    await p.until(`${BOX}.parentElement.matches("main")`, "home with the lists");
+    assert.equal(await p.evalJs(`document.querySelector("[data-say-text]").value`), "a draft in the one view", "the draft survived");
+    NO_PRESENCE(state, "the one view");
+  } finally { await p.close(); }
+});
+
+// ── POS-1595: the chosen Speaking as survives a reload ───────────────────────────────────────────────────────────────────────────────
+// WHY (CrimsonLace, week 52 H5, 14 December): "During the pin persistence test, pressing F5 caused Speaking as to revert from Crimson Lace to
+// Elijah automatically." The page rebuilt the menu from /me on every boot, resident first, and put no choice back. These reload the real page
+// (Page.reload in the same tab: its sessionStorage and localStorage stay, as F5's do). POS1595_SHOTS=<dir> also writes the decisive frames.
+
+const AS = `document.querySelector("[data-say-as]").value`;
+// a new tab starts with nothing kept: its sessionStorage, and the pin, which lives in the profile's localStorage that every tab of this run shares
+const FRESH = `if (!sessionStorage.getItem("pos1595.fresh")) { sessionStorage.clear(); localStorage.removeItem("pm.conversations.pinned"); sessionStorage.setItem("pos1595.fresh", "1"); }`;
+const chooseVoice = (p, v) => p.evalJs(`(() => { const s = document.querySelector("[data-say-as]"); s.value = ${JSON.stringify(v)}; s.dispatchEvent(new Event("change")); return true; })()`);
+async function reload(p) {
+  await p.evalJs(`window.__pos1595BeforeReload = true`);
+  await p.S("Page.reload", {});
+  await p.until(`!window.__pos1595BeforeReload && ${SAY} && document.querySelector("[data-say-as]").options.length > 0`, "the speak box after the reload");
+}
+async function shot(p, name) {
+  const dir = process.env.POS1595_SHOTS;
+  if (!dir) return;
+  await p.styled();
+  await p.evalJs(`(() => { document.querySelector("section[data-say]").scrollIntoView({ block: "center", behavior: "instant" }); return true; })()`);
+  const { data } = await p.S("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(dir, `${name}.png`), Buffer.from(data, "base64"));
+}
+
+for (const [width, height] of [[1440, 900], [390, 844]]) test(`POS-1595 at ${width}: a chosen voice survives a reload: the human, and a resident who is not first; with no choice the menu still opens on the first`, async () => {
+  const { b, base } = await boot();
+  {
+    const state = { live: [thread()] };
+    const p = await openPage(b, base, { office: makeOffice(state), actAs: "moss-tern", width, height, init: FRESH });
+    try {
+      await p.until(SAY, "the speak box");
+      assert.equal(await p.evalJs(AS), "ink-wren", "no choice kept: the first voice, as before");
+      await chooseVoice(p, "__human__");
+      await p.until(`${BESIDE}.value === "moss-tern" && ${BESIDE}.send`, "the shoulder");
+      // H5's own walk: the pin is held across the same reload
+      await p.evalJs(`${CARD}.querySelector("[data-pin]").click(); true`);
+      await p.until(`${CARD}.querySelector("[data-pin]")?.getAttribute("aria-pressed") === "true"`, "pinned");
+      await reload(p);
+      await p.until(`${CARD}?.querySelector("[data-pin]")?.getAttribute("aria-pressed") === "true"`, "the pin survives the reload too");
+      // the frame waits for the box to settle either way: the resident first (the bug), or the human with the shoulder read
+      await p.until(`${AS} !== "__human__" || ${BESIDE}.place === ", in the Swallets"`, "the box settled after the reload");
+      await shot(p, `pos1595-reload-chose-human-${width}`);
+      assert.equal(await p.evalJs(AS), "__human__", "THE FALSIFIER (H5): the human chosen before F5 is still Speaking as after it, not the resident");
+      await p.until(`${BESIDE}.shown && ${BESIDE}.value === "moss-tern" && ${BESIDE}.send`, "the shoulder after the reload");
+      await chooseVoice(p, "moss-tern");
+      await reload(p);
+      assert.equal(await p.evalJs(AS), "moss-tern", "a resident who is not first in the menu is still the voice after a reload");
+      assert.equal((await p.evalJs(BESIDE)).shown, false, "speaking as a resident, no shoulder row");
+      NO_PRESENCE(state, "choose, reload");
+      assert.equal(state.said.length, 0, "nothing was said");
+    } finally { await p.close(); }
+  }
+});
+
+test("POS-1595: Reply and Clear keep the chosen voice and the draft within the page, and a reload keeps the voice", async () => {
+  const { b, base } = await boot();
+  const state = { live: [thread()] };
+  const p = await openPage(b, base, { office: makeOffice(state), actAs: "moss-tern", init: FRESH });
+  try {
+    await p.until(SAY, "the speak box");
+    await chooseVoice(p, "__human__");
+    await p.evalJs(`(() => { document.querySelector("[data-say-text]").value = "a draft that travels"; return true; })()`);
+    await OPEN(p);
+    await p.until(`!!${ROW(61004)}?.querySelector("[data-reply]")`, "Reply on the lines");
+    await p.evalJs(`${ROW(61004)}.querySelector("[data-reply]").click(); true`);
+    await p.until(`${BOX}.closest(".c-voice")?.dataset.say === "61004"`, "the box under the pressed line");
+    assert.equal(await p.evalJs(AS), "__human__", "Reply keeps the voice");
+    await p.evalJs(`document.querySelector("[data-say-reply-clear]").click(); true`);
+    await p.until(`${BOX}.parentElement.matches("main")`, "Clear sends the box home");
+    assert.equal(await p.evalJs(AS), "__human__", "Clear keeps the voice");
+    assert.equal(await p.evalJs(`document.querySelector("[data-say-text]").value`), "a draft that travels", "and the draft");
+    assert.equal(await p.evalJs(`document.querySelectorAll("section[data-say]").length`), 1, "one box");
+    await reload(p);
+    assert.equal(await p.evalJs(AS), "__human__", "the voice survives the reload");
+    NO_PRESENCE(state, "Reply, Clear, reload");
+  } finally { await p.close(); }
+});
+
+test("POS-1595: another login, a resident who has left, an unreadable value or a browser that keeps nothing restores no voice, and the first voice stands", async () => {
+  const { b, base } = await boot();
+  const OTHER = { handles: ["ink-wren", "moss-tern"], household: "another-login", households: {} };
+  const LEFT = { handles: ["ink-wren"], household: "tern-login", households: { "ink-wren": { slug: "tern-hollow" } } };
+  for (const [what, choose, then] of [["another login", "__human__", (s) => { s.me = OTHER; }], ["a resident who has left", "moss-tern", (s) => { s.me = LEFT; }]]) {
+    const state = { live: [thread()] };
+    const p = await openPage(b, base, { office: makeOffice(state), init: FRESH });
+    try {
+      await p.until(SAY, "the speak box");
+      await chooseVoice(p, choose);
+      then(state);
+      await reload(p);
+      assert.equal(await p.evalJs(AS), "ink-wren", `${what}: the kept voice is not restored; the first voice stands`);
+    } finally { await p.close(); }
+  }
+  {
+    const state = { live: [thread()] };
+    const p = await openPage(b, base, { office: makeOffice(state), init: `${FRESH} if (!sessionStorage.getItem("pos1595.bad")) { sessionStorage.setItem("pos1595.bad", "1"); sessionStorage.setItem("pm.conversations.voice", "{not json"); }` });
+    try {
+      await p.until(SAY, "the speak box");
+      assert.equal(await p.evalJs(AS), "ink-wren", "an unreadable kept value: the first voice");
+    } finally { await p.close(); }
+  }
+  {
+    // a browser that keeps nothing: every sessionStorage read and write throws
+    const state = { live: [thread()] };
+    const p = await openPage(b, base, { office: makeOffice(state), actAs: "moss-tern", init: `Object.defineProperty(window, "sessionStorage", { configurable: true, get() { throw new Error("storage is off"); } });` });
+    try {
+      await p.until(SAY, "the speak box");
+      assert.equal(await p.evalJs(AS), "ink-wren", "storage off: the first voice");
+      await chooseVoice(p, "__human__");
+      await p.until(`${BESIDE}.value === "moss-tern" && ${BESIDE}.send`, "the human can still choose and speak beside");
+      await reload(p);
+      assert.equal(await p.evalJs(AS), "ink-wren", "storage off: nothing kept, so the reload opens on the first voice as before");
+    } finally { await p.close(); }
+  }
+});
+
+// ── POS-1622: the Shard House's H2 (week 52) ─────────────────────────────────────────────────────────────────────────────────────────────
+// (1) "the refusal is in the door's words, not the page's. The checklist says it should read "<name> isn't in this room."" What showed was the
+// week-52 office's refusal, "say 65085 is not in a conversation you can hear from where you stand — …", which the page did not recognize.
+// (2) "the refusal outlives the reply it was about. Clear sent the box home with the draft and left the red message under Speak."
+// The office below answers with that refusal word for word. Reply, Speak and Clear are pressed with REAL input (a CDP mouse click at a desktop
+// width, a touch tap at a phone width), each at the centre of the control, and the receipt checks that the centre is inside it.
+// POS1622_SHOTS (a directory) saves the deciding states as pictures, before the assertions that judge them.
+
+async function press(p, sel, how, what) {
+  const at = await p.evalJs(`(() => { const el = ${sel}; el.scrollIntoView({ block: "center", behavior: "instant" }); const r = el.getBoundingClientRect();
+    const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2); const hit = document.elementFromPoint(x, y);
+    return { x, y, inside: !!hit && (hit === el || el.contains(hit)) }; })()`);
+  assert.equal(at.inside, true, `${what}: the centre of the control (${at.x}, ${at.y}) is inside it`);
+  if (how === "touch") {
+    await p.S("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at.x, y: at.y }] });
+    await p.S("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  } else {
+    await p.S("Input.dispatchMouseEvent", { type: "mousePressed", x: at.x, y: at.y, button: "left", clickCount: 1 });
+    await p.S("Input.dispatchMouseEvent", { type: "mouseReleased", x: at.x, y: at.y, button: "left", clickCount: 1 });
+  }
+  return at;
+}
+async function shot1622(p, name) {
+  if (!process.env.POS1622_SHOTS) return;
+  await p.evalJs(`(() => { document.querySelector("section[data-say]").scrollIntoView({ block: "center", behavior: "instant" }); return true; })()`);
+  const { data } = await p.S("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(process.env.POS1622_SHOTS, `${name}.png`), Buffer.from(data, "base64"));
+}
+const BOUNCE = `(() => { const e = document.querySelector("[data-say-bounce]"); return { shown: !e.hidden, b: e.querySelector("b")?.textContent ?? "", all: e.textContent }; })()`;
+
+for (const [how, width, height] of [["mouse", 1440, 900], ["touch", 390, 844]]) {
+  test(`POS-1622 (${how}, ${width} wide): a reply the office refuses as out of earshot says 'Moss Tern isn't in this room.', and Clear takes the refusal with the reply, keeping the draft`, async () => {
+    const { b, base } = await boot();
+    const state = { live: [thread()], refuseH2: true };
+    const p = await openPage(b, base, { office: makeOffice(state), actAs: "moss-tern", width, height });
+    try {
+      await p.until(SAY, "the speak box");
+      await p.styled();
+      await asHuman(p);
+      await p.until(`${BESIDE}.value === "moss-tern" && ${BESIDE}.send`, "the shoulder");
+      await OPEN(p);
+      await p.until(`!!${ROW(61004)}?.querySelector("[data-reply]")`, "Reply on the lines");
+      await press(p, `${ROW(61004)}.querySelector("[data-reply]")`, how, "Reply");
+      await p.until(`${BOX}.closest(".c-voice")?.dataset.say === "61004"`, "the box under the pressed line");
+      await p.S("Input.insertText", { text: "is anyone still at the Swallets?" });
+      assert.equal(await p.evalJs(`document.querySelector("[data-say-text]").value`), "is anyone still at the Swallets?", "typed into the box");
+      await press(p, `document.querySelector("[data-say-send]")`, how, "Speak");
+      await p.until(`!document.querySelector("[data-say-bounce]").hidden`, "the refusal");
+      await shot1622(p, `refused-${width}`);
+      // both states are read first and judged after, so a red names each finding the testers made
+      const refused = await p.evalJs(BOUNCE);
+      const stillChosen = !(await p.evalJs(`document.querySelector("[data-say-reply]").hidden`));
+      const draftKept = await p.evalJs(`document.querySelector("[data-say-text]").value`);
+      await press(p, `document.querySelector("[data-say-reply-clear]")`, how, "Clear");
+      await p.until(`${BOX}.parentElement.matches("main")`, "Clear sends the box home");
+      await shot1622(p, `cleared-${width}`);
+      const cleared = await p.evalJs(BOUNCE);
+      // CAN FAIL (1): the office's own words for this case are what the testers saw
+      assert.match(refused.b, /^(Moss Tern|moss-tern) isn't in this room\.$/, `the checklist's words, naming the resident spoken from (showed: ${refused.b})`);
+      assert.equal(refused.all.includes("is not in a conversation you can hear"), false, "in place of the office's words");
+      assert.equal(state.said.length, 1); assert.equal(state.said[0].reply_to, 61004, "the say carried the reply");
+      assert.equal(stillChosen, true, "the reply is still chosen: nothing was said");
+      assert.equal(draftKept, "is anyone still at the Swallets?", "and the draft is kept");
+      // CAN FAIL (2): the refusal outlived the reply it was about
+      assert.deepEqual(cleared, { shown: false, b: "", all: "" }, "the refusal went with the reply");
+      assert.equal(await p.evalJs(`document.querySelector("[data-say-reply]").hidden`), true, "the reply is cleared");
+      assert.equal(await p.evalJs(`document.querySelector("[data-say-text]").value`), "is anyone still at the Swallets?", "the draft came home with the box");
+      NO_PRESENCE(state, "Reply, a refused say and Clear");
+    } finally { await p.close(); }
+  });
+}
+
+test("POS-1622: a refusal never lands on a reply it wasn't about (cleared or replaced while the say was out); a closed conversation keeps the office's words, and Clear takes it too", async () => {
+  const { b, base } = await boot();
+  const state = { live: [thread()], refuseH2: true };
+  const p = await openPage(b, base, { office: makeOffice(state), actAs: "moss-tern" });
+  const hold = () => { let open; state.sayGate = new Promise((r) => { open = r; }); return () => { state.sayGate = null; open(); }; };
+  const reply = (id) => p.evalJs(`${ROW(id)}.querySelector("[data-reply]").click(); true`);
+  try {
+    await p.until(SAY, "the speak box");
+    await asHuman(p);
+    await p.until(`${BESIDE}.send`, "the shoulder");
+    await OPEN(p);
+    await p.until(`!!${ROW(61004)}?.querySelector("[data-reply]")`, "Reply on the lines");
+    // (a) cleared while the say is out: its refusal, when it lands, is about no reply on the box
+    let release = hold();
+    await reply(61004);
+    await sendSay(p, "a reply cleared in flight");
+    await p.until(`document.querySelector("[data-say-send]").disabled`, "the say out");
+    await p.evalJs(`document.querySelector("[data-say-reply-clear]").click(); true`);
+    release();
+    await p.until(`!document.querySelector("[data-say-send]").disabled`, "the answer landed");
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal((await p.evalJs(BOUNCE)).shown, false, "a cleared reply's refusal is not painted");
+    assert.equal(await p.evalJs(`document.querySelector("[data-say-text]").value`), "a reply cleared in flight", "the draft is kept: nothing was said");
+    // (b) replaced while the say is out: the refusal of the first reply never shows under the second
+    release = hold();
+    await reply(61004);
+    await sendSay(p, "a reply replaced in flight");
+    await p.until(`document.querySelector("[data-say-send]").disabled`, "the say out");
+    await reply(61002);
+    await p.until(`${BOX}.closest(".c-voice")?.dataset.say === "61002"`, "the second reply chosen");
+    release();
+    await p.until(`!document.querySelector("[data-say-send]").disabled`, "the answer landed");
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal((await p.evalJs(BOUNCE)).shown, false, "the first reply's refusal is not painted under the second");
+    assert.equal(await p.evalJs(`document.querySelector("[data-say-reply]").hidden`), false, "the second reply is still chosen");
+    // (c) a refusal shown for one reply goes when another Reply is pressed
+    await sendSay(p, "refused for the second");
+    await p.until(`!document.querySelector("[data-say-bounce]").hidden`, "the refusal");
+    await reply(61004);
+    assert.equal((await p.evalJs(BOUNCE)).shown, false, "another Reply takes the last reply's refusal");
+    // (d) a CLOSED conversation is not this case: the office's own words stay, and Clear takes them with the reply
+    state.refuseH2 = false; state.refuseClosed = true;
+    await sendSay(p, "a reply to a closed conversation");
+    await p.until(`!document.querySelector("[data-say-bounce]").hidden`, "the closed refusal");
+    const closed = await p.evalJs(BOUNCE);
+    assert.equal(closed.b, "say 61004 is in a conversation that has closed", "the office's own words");
+    assert.equal(closed.all.includes("isn't in this room"), false, "never worded as the room refusal");
+    await p.evalJs(`document.querySelector("[data-say-reply-clear]").click(); true`);
+    assert.equal((await p.evalJs(BOUNCE)).shown, false, "Clear takes a reply's refusal, whatever its kind");
+    // (e) a refusal about no reply (an empty Speak) is not a reply's, so Clear doesn't own it, and the next say still clears it as before
+    await p.evalJs(`document.querySelector("[data-say-text]").value = ""; true`);
+    await sendSay(p, "   ");
+    await p.until(`document.querySelector("[data-say-bounce] b")?.textContent === "nothing to say yet"`, "the empty refusal");
+    NO_PRESENCE(state, "replies refused, cleared and replaced");
+  } finally { await p.close(); }
+});
+
+// Truey's independent read of 12185776, Finding 1: the in-flight guard dropped EVERY refusal once the reply changed, an unrelated one too. A
+// refusal about the say (an ordinary one, or a gateway's 502 that isn't the office's JSON) is still shown when it lands, whatever happened to the
+// reply meanwhile, and it belongs to no reply: Clear neither takes it nor owns it.
+test("POS-1622: a refusal about the SAY, not the reply, still shows after Clear or another Reply in flight, and Clear doesn't take it", async () => {
+  const { b, base } = await boot();
+  const state = { live: [thread()] };
+  const p = await openPage(b, base, { office: makeOffice(state), actAs: "moss-tern" });
+  // the say's answer is held until released, whatever it is
+  const hold = () => { let open; state.sayGate = new Promise((r) => { open = r; }); return () => { state.sayGate = null; open(); }; };
+  const reply = (id) => p.evalJs(`${ROW(id)}.querySelector("[data-reply]").click(); true`);
+  const RAW = "the office said no (502)";
+  try {
+    await p.until(SAY, "the speak box");
+    await asHuman(p);
+    await p.until(`${BESIDE}.send`, "the shoulder");
+    await OPEN(p);
+    await p.until(`!!${ROW(61004)}?.querySelector("[data-reply]")`, "Reply on the lines");
+    for (const [kind, setup, words] of [["an ordinary refusal", () => { state.refuseSay = true; state.gateway502 = false; }, "you just spoke"],
+      ["a gateway's 502 that isn't the office's JSON", () => { state.refuseSay = false; state.gateway502 = true; }, RAW]]) {
+      setup();
+      for (const [change, act] of [["Clear", () => p.evalJs(`document.querySelector("[data-say-reply-clear]").click(); true`)], ["another Reply", () => reply(61002)]]) {
+        const release = hold();
+        await reply(61004);
+        await p.evalJs(`document.querySelector("[data-say-text]").value = "held: ${kind}, ${change}"; true`);
+        await p.evalJs(`document.querySelector("[data-say-form]").requestSubmit(); true`);
+        await p.until(`document.querySelector("[data-say-send]").disabled`, "the say out");
+        await act();
+        release();
+        await p.until(`!document.querySelector("[data-say-bounce]").hidden`, `${kind} after ${change}`);
+        assert.equal(await p.evalJs(`document.querySelector("[data-say-bounce] b").textContent`), words, `${kind}, ${change} in flight: still shown, in its own words`);
+        assert.equal(await p.evalJs(`document.querySelector("[data-say-text]").value`), `held: ${kind}, ${change}`, "the draft is kept");
+        // it belongs to no reply: a Clear (now, or of the reply chosen since) leaves it where it is
+        if (change === "another Reply") await p.evalJs(`document.querySelector("[data-say-reply-clear]").click(); true`);
+        else { await reply(61002); await p.evalJs(`document.querySelector("[data-say-reply-clear]").click(); true`); }
+        assert.equal(await p.evalJs(`document.querySelector("[data-say-bounce] b")?.textContent ?? null`), words, `${kind}: Clear doesn't take a refusal that isn't its reply's`);
+      }
+    }
+    // and with no reply change at all, a refusal about the say while a reply is chosen is still not the reply's: Clear leaves it
+    state.refuseSay = true; state.gateway502 = false;
+    await reply(61004);
+    await sendSay(p, "refused for the say, reply chosen");
+    await p.until(`document.querySelector("[data-say-bounce] b")?.textContent === "you just spoke"`, "the say's refusal");
+    await p.evalJs(`document.querySelector("[data-say-reply-clear]").click(); true`);
+    assert.equal(await p.evalJs(`document.querySelector("[data-say-bounce] b")?.textContent ?? null`), "you just spoke", "Clear leaves a refusal that is about the say");
+    NO_PRESENCE(state, "refusals about the say");
+  } finally { await p.close(); }
+});
