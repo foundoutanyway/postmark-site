@@ -197,6 +197,22 @@ test("POS-1716 · pinnedPage loads the page ONCE (no reload for an evaluation to
   } finally { await p.close(); }
 });
 
+// POS-1716's review (Finding 1 on #682): the same race sat at this file's other reloads, whose waits ("two live rooms", "the Lantern Inn pinned") were
+// already true on the document being reloaded. Locally Chrome replaces that document within ~10 ms, so a browser run can't catch it on demand; this reads
+// the file instead. Every in-page reload marks the old document, and the wait after it needs the mark gone (a reload that fails to happen then times out).
+// CAN FAIL: a `location.reload()` evaluated without the mark, or followed by a wait that doesn't require the mark gone.
+test("POS-1716 · every reload in this file waits for the NEW document (the old one is marked, and the wait needs the mark gone)", () => {
+  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n");
+  const reload = new RegExp("evalJs\\(`[^`]*location\\.reload\\(\\)");
+  const sites = lines.flatMap((l, i) => (reload.test(l) ? [i] : []));
+  assert.ok(sites.length >= 3, `this file's reloads are found (${sites.length}): the regression's own, "a reader who comes back" and "a reload keeps it"`);
+  const unmarked = sites.filter((i) => {
+    const wait = lines.slice(i + 1, i + 4).find((l) => l.includes("p.until("));
+    return !lines[i].includes("window.__beforeReload = 1") || !wait?.includes("!window.__beforeReload");
+  }).map((i) => `line ${i + 1}: ${lines[i].trim()}`);
+  assert.deepEqual(unmarked, [], "each reload marks the old document and its wait needs the mark gone");
+});
+
 for (const [label, width, height] of [["a laptop", 1280, 900], ["a phone", 390, 844]]) {
   test(`MANTIS · on ${label}: a pinned room stays under the reader while its OWN room and every other room speak (the card, the line, the scroll)`, async () => {
     const { p, st } = await pinnedPage(width, height);
@@ -262,8 +278,10 @@ test("MANTIS · settlement: the pin follows its room into the record and says so
     assert.equal((await p.evalJs(AT("t-mill"))).mark, "the same node", "the last of the room this page read is still on screen to finish reading");
     assert.equal(await p.evalJs(`localStorage.getItem("pm.conversations.pinned")`), null, "and the pin is forgotten in this browser");
     // a reader who comes back finds no empty pin
-    await p.evalJs(`location.reload(); true`);
-    await p.until(`document.querySelectorAll("[data-live] .c-thread").length === 2`, "the page again");
+    // (POS-1716: the old document is marked, and the wait needs the mark gone, so "two live rooms" can't come true on the page being reloaded)
+    await p.evalJs(`window.__beforeReload = 1; location.reload(); true`);
+    await p.until(`!window.__beforeReload && document.readyState === "complete" && document.querySelectorAll("[data-live] .c-thread").length === 2`, "the page again");
+    assert.equal(await p.evalJs(`performance.getEntriesByType("navigation")[0]?.type ?? null`), "reload", "the reloaded page, not the one before it");
     await settle();
     assert.equal(await p.evalJs(`document.querySelector("[data-held-section]").hidden`), true, "no pinned box: never a pin pointing at nothing");
     // Unpin from the gone state clears the box (checked on a fresh page below)
@@ -288,8 +306,11 @@ test("MANTIS · the pin is the reader's: one at a time, kept across a reload whi
     assert.equal(back.mark, "the same node", "the Mill Steps went home as the same card, not a rebuilt one");
     assert.equal(back.scroll, home.scroll, "with the reader's place in it");
     // a reload keeps it (this browser only: nothing is sent to the office)
-    await p.evalJs(`location.reload(); true`);
-    await p.until(`!!document.querySelector('[data-held] [data-thread="t-inn"] .c-voice')`, "the pin after a reload");
+    // (POS-1716: the Lantern Inn is already drawn pinned on the old document, so the wait needs that document's mark gone, or `styled()` below could
+    // meet a document mid-navigation and "a reload keeps it" could pass with no reload)
+    await p.evalJs(`window.__beforeReload = 1; location.reload(); true`);
+    await p.until(`!window.__beforeReload && document.readyState === "complete" && !!document.querySelector('[data-held] [data-thread="t-inn"] .c-voice')`, "the pin after a reload");
+    assert.equal(await p.evalJs(`performance.getEntriesByType("navigation")[0]?.type ?? null`), "reload", "the pin is read on the reloaded page, not the one before it");
     assert.equal(p.calls.filter((c) => c.method !== "GET").length, 0, "pinning asked the office for nothing and told it nothing");
     // Unpin: back in its place in the office's order, the box hidden
     await p.styled(); await settle();
