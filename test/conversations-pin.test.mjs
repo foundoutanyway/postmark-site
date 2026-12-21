@@ -42,11 +42,14 @@ const HARNESS = `<!doctype html><html lang="en"><head><meta charset="utf-8"><tit
 </body></html>`;
 const HAS_READER = false, READER_FILE = null;
 let RESIDENTS_META = null, RESIDENTS_META_DELAY_MS = 0;
+let holdPage = null;     // POS-1716: () => a promise; the next /conversations/ load is answered only when it settles (then it is cleared)
 function serve({ withReader }) {
   const server = http.createServer((req, res) => {
     const path = decodeURIComponent((req.url || "/").split("?")[0]);
     const send = (code, type, body) => { res.writeHead(code, { "content-type": type, "cache-control": "no-store" }); res.end(body); };
     if (path === "/world-engine/residents-meta.json" && RESIDENTS_META) { setTimeout(() => send(200, "application/json", JSON.stringify(RESIDENTS_META)), RESIDENTS_META_DELAY_MS); return; }
+    // POS-1716: a test may hold the NEXT load of the page (`holdPage`, once): the browser keeps the page it had until this answers
+    if (path === "/conversations/" && holdPage) { const hold = holdPage; holdPage = null; Promise.resolve(hold()).then(() => send(200, "text/html; charset=utf-8", HARNESS)); return; }
     if (path === "/conversations/") return send(200, "text/html; charset=utf-8", HARNESS);
     // the site's src/lib modules, nested ones included, and nothing outside src/lib (test/helpers/lib-serve.mjs)
     const lib = libFile(ROOT, path); if (lib) return send(200, "text/javascript", readFileSync(lib));
@@ -57,9 +60,7 @@ function serve({ withReader }) {
 }
 
 
-// POS-1716: `holdDocument(n)` (optional) is asked before the page's n-th document load (0: the first) goes on; a promise it gives holds that load until it
-// settles. A test uses it to hold a reload, so the page it asked to reload is still there meanwhile, and the order a slow runner can take is the only one.
-async function openPage(b, base, { hash = "", office, signedIn = false, width = 1000, height = 900, holdDocument = null } = {}) {
+async function openPage(b, base, { hash = "", office, signedIn = false, width = 1000, height = 900 } = {}) {
   const { targetId } = await b.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await b.send("Target.attachToTarget", { targetId, flatten: true });
   const S = (m, p) => b.send(m, p, sessionId);
@@ -68,16 +69,11 @@ async function openPage(b, base, { hash = "", office, signedIn = false, width = 
   if (signedIn) await S("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem("pm.oauth.token", JSON.stringify({ access_token: "invented-token", obtained: Date.now(), expires_in: 3600 })); window.__pwned = 0;` });
   // CORE-156: a visitor is really signed out. The pages of one run share a browser profile, so a token an earlier signed-in page left for this origin is removed.
   else await S("Page.addScriptToEvaluateOnNewDocument", { source: `try { localStorage.removeItem("pm.oauth.token"); } catch (e) { /* about:blank has none */ } window.__pwned = 0;` });
-  await S("Fetch.enable", { patterns: [{ urlPattern: "*/api/*", requestStage: "Request" }, ...(holdDocument ? [{ urlPattern: "*/conversations/*", resourceType: "Document", requestStage: "Request" }] : [])] });
-  let documents = 0;
+  await S("Fetch.enable", { patterns: [{ urlPattern: "*/api/*", requestStage: "Request" }] });
   const calls = [];
   const listener = (m) => {
     if (m.sessionId !== sessionId || m.method !== "Fetch.requestPaused") return;
     const { requestId, request } = m.params;
-    if (m.params.resourceType === "Document") {
-      Promise.resolve(holdDocument?.(documents++)).then(() => S("Fetch.continueRequest", { requestId }).catch(() => {}));
-      return;
-    }
     const u = new URL(request.url);
     const key = u.pathname.replace(/^\/api/, "") + u.search;
     calls.push({ method: request.method, path: key, body: request.postData ?? null });
@@ -158,12 +154,13 @@ const AT = (rid) => `(() => { const c = ${CARD(rid)}; if (!c) return null; const
 const READ_UP = (rid) => `(() => { const l = ${CARD(rid)}.querySelector(".c-voices"); const rows = l.querySelectorAll(".c-voice"); l.scrollTop = rows[9].offsetTop - l.offsetTop; ${CARD(rid)}.__mantis = "the same node"; return true; })()`;
 const settle = () => new Promise((r) => setTimeout(r, 350));
 
-async function pinnedPage(width, height, { holdDocument = null } = {}) {
+async function pinnedPage(width, height, { holdReload = null } = {}) {
   const { b, base } = await boot();
   const st = town();
-  const p = await openPage(b, base, { office: office(st), width, height, holdDocument });
+  const p = await openPage(b, base, { office: office(st), width, height });
   // the tests of one run share a browser profile: a pin an earlier test left for this origin is cleared, so each starts with none
   await p.until(`document.readyState === "complete"`, "the page");
+  holdPage = holdReload;
   await p.evalJs(`localStorage.removeItem("pm.conversations.pinned"); location.reload(); true`);
   await p.until(READY, "three live rooms");
   await p.styled(); await settle();
@@ -177,8 +174,8 @@ async function pinnedPage(width, height, { holdDocument = null } = {}) {
 // is certainly still there when the wait first looks: the order a slow runner can take, made the only one. pinnedPage must return on the RELOADED page.
 test("POS-1716 · pinnedPage's reload is waited for: it returns on the reloaded page (styled, its pin cleared), never on the page it asked to reload", async () => {
   let released = false;
-  const holdDocument = (n) => (n === 0 ? null : new Promise((r) => setTimeout(() => { released = true; r(); }, 3000)));
-  const { p } = await pinnedPage(390, 844, { holdDocument });
+  const holdReload = () => new Promise((r) => setTimeout(() => { released = true; r(); }, 3000));
+  const { p } = await pinnedPage(390, 844, { holdReload });
   try {
     assert.equal(released, true, "pinnedPage returned only after the reload it asked for was let through");
     assert.equal(await p.evalJs(`performance.getEntriesByType("navigation")[0]?.type ?? null`), "reload", "on the reloaded page, not the one it asked to reload");
