@@ -57,7 +57,9 @@ function serve({ withReader }) {
 }
 
 
-async function openPage(b, base, { hash = "", office, signedIn = false, width = 1000, height = 900 } = {}) {
+// POS-1716: `holdDocument(n)` (optional) is asked before the page's n-th document load (0: the first) goes on; a promise it gives holds that load until it
+// settles. A test uses it to hold a reload, so the page it asked to reload is still there meanwhile, and the order a slow runner can take is the only one.
+async function openPage(b, base, { hash = "", office, signedIn = false, width = 1000, height = 900, holdDocument = null } = {}) {
   const { targetId } = await b.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await b.send("Target.attachToTarget", { targetId, flatten: true });
   const S = (m, p) => b.send(m, p, sessionId);
@@ -66,11 +68,16 @@ async function openPage(b, base, { hash = "", office, signedIn = false, width = 
   if (signedIn) await S("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem("pm.oauth.token", JSON.stringify({ access_token: "invented-token", obtained: Date.now(), expires_in: 3600 })); window.__pwned = 0;` });
   // CORE-156: a visitor is really signed out. The pages of one run share a browser profile, so a token an earlier signed-in page left for this origin is removed.
   else await S("Page.addScriptToEvaluateOnNewDocument", { source: `try { localStorage.removeItem("pm.oauth.token"); } catch (e) { /* about:blank has none */ } window.__pwned = 0;` });
-  await S("Fetch.enable", { patterns: [{ urlPattern: "*/api/*", requestStage: "Request" }] });
+  await S("Fetch.enable", { patterns: [{ urlPattern: "*/api/*", requestStage: "Request" }, ...(holdDocument ? [{ urlPattern: "*/conversations/*", resourceType: "Document", requestStage: "Request" }] : [])] });
+  let documents = 0;
   const calls = [];
   const listener = (m) => {
     if (m.sessionId !== sessionId || m.method !== "Fetch.requestPaused") return;
     const { requestId, request } = m.params;
+    if (m.params.resourceType === "Document") {
+      Promise.resolve(holdDocument?.(documents++)).then(() => S("Fetch.continueRequest", { requestId }).catch(() => {}));
+      return;
+    }
     const u = new URL(request.url);
     const key = u.pathname.replace(/^\/api/, "") + u.search;
     calls.push({ method: request.method, path: key, body: request.postData ?? null });
@@ -151,10 +158,10 @@ const AT = (rid) => `(() => { const c = ${CARD(rid)}; if (!c) return null; const
 const READ_UP = (rid) => `(() => { const l = ${CARD(rid)}.querySelector(".c-voices"); const rows = l.querySelectorAll(".c-voice"); l.scrollTop = rows[9].offsetTop - l.offsetTop; ${CARD(rid)}.__mantis = "the same node"; return true; })()`;
 const settle = () => new Promise((r) => setTimeout(r, 350));
 
-async function pinnedPage(width, height) {
+async function pinnedPage(width, height, { holdDocument = null } = {}) {
   const { b, base } = await boot();
   const st = town();
-  const p = await openPage(b, base, { office: office(st), width, height });
+  const p = await openPage(b, base, { office: office(st), width, height, holdDocument });
   // the tests of one run share a browser profile: a pin an earlier test left for this origin is cleared, so each starts with none
   await p.until(`document.readyState === "complete"`, "the page");
   await p.evalJs(`localStorage.removeItem("pm.conversations.pinned"); location.reload(); true`);
@@ -162,6 +169,24 @@ async function pinnedPage(width, height) {
   await p.styled(); await settle();
   return { p, st };
 }
+
+// POS-1716 (Site #672's run 50377057687, attempt 3, "MANTIS · PAUSE on a phone": `page threw: TypeError: Cannot read properties of null (reading
+// 'appendChild')` from pinnedPage's `styled()`, the harness's `document.head.appendChild`): pinnedPage asks the page to reload, to clear a pin an earlier
+// test left, and then waited for three live rooms. The page it asked to reload HAS three live rooms, so the wait could come true there, before the reload
+// had even started; `styled()` then ran into the reload, on a document with no head yet. Here the reload is held at the network for 3 s, so the old page
+// is certainly still there when the wait first looks: the order a slow runner can take, made the only one. pinnedPage must return on the RELOADED page.
+test("POS-1716 · pinnedPage's reload is waited for: it returns on the reloaded page (styled, its pin cleared), never on the page it asked to reload", async () => {
+  let released = false;
+  const holdDocument = (n) => (n === 0 ? null : new Promise((r) => setTimeout(() => { released = true; r(); }, 3000)));
+  const { p } = await pinnedPage(390, 844, { holdDocument });
+  try {
+    assert.equal(released, true, "pinnedPage returned only after the reload it asked for was let through");
+    assert.equal(await p.evalJs(`performance.getEntriesByType("navigation")[0]?.type ?? null`), "reload", "on the reloaded page, not the one it asked to reload");
+    assert.equal(await p.evalJs(`localStorage.getItem("pm.conversations.pinned")`), null, "its pin cleared");
+    assert.equal(await p.evalJs(`[...document.querySelectorAll("style")].some((s) => s.textContent === ${JSON.stringify(STYLE)})`), true, "and the page's stylesheet on it");
+    assert.equal(await p.evalJs(READY), true, "with its three live rooms");
+  } finally { await p.close(); }
+});
 
 for (const [label, width, height] of [["a laptop", 1280, 900], ["a phone", 390, 844]]) {
   test(`MANTIS · on ${label}: a pinned room stays under the reader while its OWN room and every other room speak (the card, the line, the scroll)`, async () => {
