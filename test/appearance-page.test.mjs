@@ -161,6 +161,15 @@ test("CORE-52 · under the town's sheet, the record's own words: its source and 
   assert.equal(anchored.sheets[0].source, PLAIN);
   const page = readFileSync(new URL("../town/pages/residents/[handle]/appearance.astro", import.meta.url), "utf8");
   assert.match(page, /const words = townSheetWords\(view\);\s*if \(note && words\) note\.textContent = words;/, "the page draws the record's words as text");
+  // WHERE it stands (Truey and Facet, 2026-12-21): in the town sheet's own figure, under its caption, never after the whole list, where it read as
+  // the household's upload. Run from the page's own lines, with the town's sheet first, last, and alone.
+  const pick = /if \(s\.townMade\) (townCap \?\?= cap);/.exec(page), put = /if \(note\) (townCap\?\.after\(note\));/.exec(page);
+  assert.ok(pick && put, "the page keeps the town sheet's caption and puts the note after it");
+  const place = new Function("sheets", "note", `let townCap = null; const caps = sheets.map((s) => ({ of: s.url, after(n) { n.under = this.of; } }));
+    sheets.forEach((s, i) => { const cap = caps[i]; if (s.townMade) ${pick[1]}; }); ${put[1]}; return note.under;`);
+  const T = town({ source: PLAIN });
+  for (const sheets of [[T, own], [own, T], [T], [own, T, town({ url: "https://m/second-town.webp" })]])
+    assert.equal(place(sheetView({ read: "sheet", likeness: "given", sheets }).sheets, {}), T.url, `under the town's sheet, of ${sheets.length}`);
 });
 
 test("the page sets every resident word as text, reads through the office's origin, and is linked from the resident's page", () => {

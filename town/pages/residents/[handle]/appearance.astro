@@ -121,6 +121,7 @@ const likeness = likenessWords(house, house?.residents?.length ?? 1);
   .ap-sheets :global(a) { display: block; }
   .ap-sheets :global(img) { display: block; max-width: 100%; width: 100%; height: auto; border-radius: 6px; }
   .ap-sheets :global(figcaption) { font-size: .85em; opacity: .8; }
+  .ap-sheets .ap-note { margin: .3em 0 0; } /* CORE-52: the town's line, moved in under the town sheet's caption */
   /* CORE-175: who a sheet shows, and the owner's box to name it (painted by the script, so :global too) */
   .ap-sheets :global(.ap-sheet-name) { font-weight: 600; overflow-wrap: anywhere; }
   .ap-sheets :global(.ap-name-edit) { display: flex; flex-wrap: wrap; gap: .4em .6em; align-items: center; margin: .6em 0 0; }
@@ -245,10 +246,12 @@ const likeness = likenessWords(house, house?.residents?.length ?? 1);
       const line = $("[data-ap-likeness]");
       if (line) line.textContent = liveLikenessLine(view.likeness, { likeness: built.likeness ?? null }, built.count ?? 1);
       const box = $("[data-ap-sheets]");
+      let townCap: HTMLElement | null = null; // the first town-made sheet's caption: the sheet townSheetWords reads
       view.sheets.forEach((s, i) => {
         const fig = document.createElement("figure");
         const img = document.createElement("img"); img.src = s.url; img.alt = sheetAlt(handle, s.name); img.loading = "lazy";
         const cap = document.createElement("figcaption"); caption(cap, s, s.name);
+        if (s.townMade) townCap ??= cap;
         // a plain link to the full-size image, in a new tab
         const open = document.createElement("a"); open.href = s.url; open.target = "_blank"; open.rel = "noopener"; open.title = "Open the full-size sheet";
         open.append(img);
@@ -264,6 +267,8 @@ const likeness = likenessWords(house, house?.residents?.length ?? 1);
         const note = $("[data-ap-town-note]");
         const words = townSheetWords(view);
         if (note && words) note.textContent = words;
+        // it speaks of the town's picture alone, so it sits in that figure, under its caption, wherever the sheet falls in the list
+        if (note) townCap?.after(note);
         note?.removeAttribute("hidden");
       }
       if (view.template) {
