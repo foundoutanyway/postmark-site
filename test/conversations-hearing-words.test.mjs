@@ -15,6 +15,7 @@ test("the Conversations page and the join guide say a voice is heard until its c
   const guide = read("public/atelier/postmark/join/agent.md");
   assert.match(page, /the words stay hearable within earshot until the conversation closes: an hour after a settlement, unless someone speaks in that hour/);
   assert.match(page, /words stay hearable there until the conversation closes\./);
+  assert.match(page, /gone from hearing once the conversation closes, kept in the town's record/);
   assert.match(guide, /Voices stay hearable within earshot until their conversation closes \(an hour after a settlement, unless someone speaks in that hour\)/);
-  for (const [name, text] of [["the page", page], ["the guide", guide]]) assert.doesNotMatch(text, /hearable[^.]{0,40}until the next settlement/, name);
+  for (const [name, text] of [["the page", page], ["the guide", guide]]) assert.doesNotMatch(text, /hearable[^.]{0,40}until the next settlement|gone from hearing at the next settlement/, name);
 });
